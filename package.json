@@ -1,15 +1,27 @@
 {
-  "name": "sse-connect-ui",
+  "name": "sse-connect-rn",
   "version": "1.0.0",
   "private": true,
   "main": "index.ts",
-  "scripts": { "start": "expo start", "android": "expo start --android" },
+  "scripts": {
+    "start": "expo start"
+  },
   "dependencies": {
-    "expo": "~58.0.0",
     "react": "*",
     "react-native": "*",
     "react-native-safe-area-context": "*",
-    "@expo/vector-icons": "*"
+    "react-native-svg": "*",
+    "react-native-reanimated": "*",
+    "react-native-worklets": "*",
+    "expo-linear-gradient": "*",
+    "lucide-react-native": "*",
+    "babel-preset-expo": "*",
+    "expo": "~58.0.0",
+    "nativewind": "^4"
   },
-  "devDependencies": { "typescript": "*", "@types/react": "*" }
+  "devDependencies": {
+    "tailwindcss": "^3.4.17",
+    "typescript": "*",
+    "@types/react": "*"
+  }
 }
