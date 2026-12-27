@@ -66,11 +66,31 @@ jobs:
 
       - name: Pin Kotlin 1.9.25 for Compose Compiler 1.5.15
         run: |
+          # 1. Override android.kotlinVersion in android/gradle.properties
           if grep -q '^android.kotlinVersion=' android/gradle.properties; then
             sed -i 's/^android.kotlinVersion=.*/android.kotlinVersion=1.9.25/' android/gradle.properties
           else
             echo "android.kotlinVersion=1.9.25" >> android/gradle.properties
           fi
+
+          # 2. Override Kotlin Gradle Plugin & version in android/build.gradle
+          sed -i "s/kotlinVersion = .*/kotlinVersion = '1.9.25'/g" android/build.gradle
+          sed -i "s/1\.9\.24/1.9.25/g" android/build.gradle
+          sed -i "s/classpath(['\"]org\.jetbrains\.kotlin:kotlin-gradle-plugin['\"])/classpath('org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.25')/g" android/build.gradle
+
+          # 3. Override React Native Gradle version catalog if it pins Kotlin 1.9.24
+          for f in node_modules/react-native/gradle/libs.versions.toml node_modules/@react-native/gradle-plugin/gradle/libs.versions.toml; do
+            if [ -f "$f" ]; then
+              sed -i 's/kotlin = "1\.9\.24"/kotlin = "1.9.25"/g' "$f"
+              echo "Updated $f:"
+              grep -n 'kotlin' "$f" || true
+            fi
+          done
+
+          echo "--- android/build.gradle kotlin lines ---"
+          grep -n 'kotlin' android/build.gradle || true
+          echo "--- android/gradle.properties kotlin lines ---"
+          grep -n 'kotlin' android/gradle.properties || true
 
       - name: Build Android APK
         working-directory: android
