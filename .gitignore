@@ -1,2 +1,4 @@
 node_modules/
 .expo/
+server/node_modules/
+server/.env

@@ -3,6 +3,7 @@
     "name": "SSE Connect",
     "slug": "sse-connect-rn",
     "version": "1.0.0",
+    "scheme": "sse.world.connect",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,

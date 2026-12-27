@@ -1,0 +1,8 @@
+{
+  "name": "sse-connect-server",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node --env-file-if-exists=.env server.mjs" },
+  "engines": { "node": ">=22.9" },
+  "dependencies": { "mongodb": "^6.0.0", "socket.io": "^4.8.0" }
+}

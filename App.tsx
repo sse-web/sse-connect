@@ -23,19 +23,11 @@ import * as I from 'lucide-react-native';
 import type { LucideIcon } from 'lucide-react-native';
 import {
   ASSETS,
-  AUTO_REPLIES,
   BANNER,
-  CONTACTS,
   EMOJIS,
-  INITIAL_CALL_LOGS,
-  INITIAL_CHATS,
   INITIAL_SETTINGS,
-  MEDIA,
-  PROFILE_DEFAULTS,
-  SHARED_FILES,
-  SHARED_LINKS,
-  STORIES,
 } from './src/data';
+import { useBackend, toContact } from './src/useBackend';
 import type {
   CallLog,
   CallState,
@@ -48,6 +40,8 @@ import type {
   SettingsPrefs,
   SheetMode,
   Story,
+  SharedFile,
+  SharedLink,
   TrayMode,
 } from './src/types';
 
@@ -261,12 +255,18 @@ const Sheet = ({ visible, close, children }: SheetProps) => {
 };
 
 function Main() {
+  const api = useBackend();
+  const CONTACTS = api.contacts;
+  const self = toContact(api.me);
+  const PROFILE_DEFAULTS = { name: self.name, initials: self.initials, colors: self.colors, about: self.about };
+  const STORIES: Story[] = []; // stories have no backend yet
+  const SHARED_FILES: SharedFile[] = [];
+  const SHARED_LINKS: SharedLink[] = [];
   const [screen, setScreen] = useState<ScreenName>('welcome');
   const [prevScreen, setPrevScreen] = useState<ScreenName>('home');
   const [tab, setTab] = useState<HomeTab>('chats');
-  const [id, setId] = useState<string>('ayesha');
-  const [chats, setChats] = useState<ChatThread[]>(INITIAL_CHATS);
-  const [callLogs, setCallLogs] = useState<CallLog[]>(INITIAL_CALL_LOGS);
+  const [id, setId] = useState<string>('');
+  const { chats, setChats, callLogs } = api;
   const [q, setQ] = useState<string>('');
   const [text, setText] = useState<string>('');
   const [tray, setTray] = useState<TrayMode>('');
@@ -275,7 +275,7 @@ function Main() {
   const [photo, setPhoto] = useState<ImageSourcePropType | null>(null);
   const [mediaTab, setMediaTab] = useState<MediaTab>('Media');
   const [call, setCall] = useState<CallState>({ sec: 0, video: false, mute: false, speaker: false });
-  const [about, setAbout] = useState<string>(PROFILE_DEFAULTS.about);
+  const [about, setAbout] = useState<string>('');
   const [editing, setEditing] = useState<boolean>(false);
   const [prefs, setPrefs] = useState<SettingsPrefs>(INITIAL_SETTINGS);
   const [cacheSizeMb, setCacheSizeMb] = useState<number>(42.6);
@@ -285,7 +285,8 @@ function Main() {
   const feedRef = useRef<FlatList<Message>>(null);
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
-  const c = CONTACTS[id] ?? CONTACTS.ayesha;
+  const c = CONTACTS[id] ?? toContact(null);
+  const MEDIA = (chats.find((x) => x.id === id)?.messages ?? []).flatMap((m) => (m.src ? [m.src] : []));
   const chat = useMemo(
     () => chats.find((x) => x.id === id) ?? { id, preview: '', time: '', unread: 0, messages: [] },
     [chats, id]
@@ -342,6 +343,26 @@ function Main() {
     return () => sub.remove();
   }, [screen, prevScreen, sheet, story, photo, call.sec, call.video, id]);
 
+  useEffect(() => {
+    setScreen(api.me ? 'home' : 'welcome');
+    setSheet('');
+    if (api.me) {
+      setAbout(api.me.about ?? '');
+      setPrefs({ ...api.defaults, ...api.me.prefs });
+    }
+  }, [api.me?._id]);
+
+  useEffect(() => {
+    if (screen === 'home') api.close();
+  }, [screen]);
+
+  // save profile and settings shortly after they change
+  useEffect(() => {
+    if (!api.me) return;
+    const t = setTimeout(() => api.saveProfile(about, prefs), 800);
+    return () => clearTimeout(t);
+  }, [about, prefs]);
+
   const navigateWithBack = (target: ScreenName) => {
     setPrevScreen(screen);
     setScreen(target);
@@ -349,66 +370,17 @@ function Main() {
 
   const openChat = (nextId: string) => {
     setId(nextId);
+    api.open(nextId);
     setChats((list) => list.map((x) => (x.id === nextId ? { ...x, unread: 0 } : x)));
     setTray('');
     setSheet('');
     setScreen('chat');
   };
 
-  const pushMessage = (to: string, m: Message) => {
-    const previewText =
-      m.type === 'voice'
-        ? 'Voice message'
-        : m.type === 'image'
-          ? '📷 Photo'
-          : m.type === 'file'
-            ? `📄 ${m.fileName ?? 'Attachment'}`
-            : m.text ?? '';
-
-    setChats((list) => {
-      const existing = list.find((x) => x.id === to) ?? {
-        id: to,
-        preview: '',
-        time: m.time,
-        unread: 0,
-        messages: [],
-      };
-      const updated: ChatThread = {
-        ...existing,
-        preview: previewText,
-        time: m.time,
-        isVoicePreview: m.type === 'voice',
-        messages: [...existing.messages, m],
-      };
-      return [updated, ...list.filter((x) => x.id !== to)];
-    });
-  };
-
   const sendMessage = (extra: Omit<Message, 'id' | 'from' | 'time'>) => {
-    const to = id;
-    const message: Message = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      from: 'me',
-      time: formatNow(),
-      ...extra,
-    };
-    pushMessage(to, message);
     setText('');
     setTray('');
-
-    const timer = setTimeout(() => {
-      const reply: Message = {
-        id: `r-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        from: 'them',
-        sender: CONTACTS[to]?.shortName ?? 'Friend',
-        time: formatNow(),
-        type: 'text',
-        text: AUTO_REPLIES[Math.floor(Math.random() * AUTO_REPLIES.length)],
-      };
-      pushMessage(to, reply);
-      timersRef.current = timersRef.current.filter((t) => t !== timer);
-    }, 1500);
-    timersRef.current.push(timer);
+    api.send(id, extra);
   };
 
   const startCall = (nextId: string, video: boolean) => {
@@ -418,15 +390,7 @@ function Main() {
   };
 
   const endCall = () => {
-    const log: CallLog = {
-      id: `cl-${Date.now()}`,
-      contactId: id,
-      direction: 'Outgoing',
-      video: call.video,
-      time: `Today, ${formatNow()}`,
-      duration: formatDuration(call.sec),
-    };
-    setCallLogs((prev) => [log, ...prev]);
+    api.logCall(id, call.video, formatDuration(call.sec));
     setScreen(prevScreen === 'call' ? 'home' : prevScreen);
   };
 
@@ -495,7 +459,7 @@ function Main() {
             </Text>
           </View>
           <View className="gap-2 pb-2">
-            <Primary title="Get Started" onPress={() => setScreen('home')} />
+            <Primary title="Get Started" onPress={api.login} />
             <Pressable className="py-3.5 items-center active:opacity-70" onPress={() => setSheet('login')}>
               <Text className="text-[#4F40E8] font-semibold text-[15px]">Log In</Text>
             </Pressable>
@@ -673,7 +637,7 @@ function Main() {
               left={<I.LogOut size={19} color="#EF4444" />}
               title="Log out"
               onPress={() => {
-                setScreen('welcome');
+                api.logout();
                 setTab('chats');
               }}
             />
@@ -1095,7 +1059,7 @@ function Main() {
               title="Log In"
               onPress={() => {
                 setSheet('');
-                setScreen('home');
+                api.login();
               }}
             />
           </>
