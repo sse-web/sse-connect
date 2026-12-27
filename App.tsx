@@ -1,251 +1,1248 @@
 import './global.css';
-import { useEffect, useRef, useState } from 'react';
-import { BackHandler, Image, KeyboardAvoidingView, Modal, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BackHandler,
+  FlatList,
+  Image,
+  ImageSourcePropType,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Circle, Defs, LinearGradient as SvgGradient, Path, Stop } from 'react-native-svg';
 import * as I from 'lucide-react-native';
-import * as D from './data';
+import type { LucideIcon } from 'lucide-react-native';
+import {
+  ASSETS,
+  AUTO_REPLIES,
+  BANNER,
+  CONTACTS,
+  EMOJIS,
+  INITIAL_CALL_LOGS,
+  INITIAL_CHATS,
+  INITIAL_SETTINGS,
+  MEDIA,
+  PROFILE_DEFAULTS,
+  SHARED_FILES,
+  SHARED_LINKS,
+  STORIES,
+} from './src/data';
+import type {
+  CallLog,
+  CallState,
+  ChatThread,
+  GradientPair,
+  HomeTab,
+  MediaTab,
+  Message,
+  ScreenName,
+  SettingsPrefs,
+  SheetMode,
+  Story,
+  TrayMode,
+} from './src/types';
 
-const { CONTACTS, STORIES, state, AUTO_REPLIES, EMOJIS, BANNER, MEDIA } = D as any;
-const BRAND = ['#6355FF', '#5240F5'] as const;
-const now = () => new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const BRAND: GradientPair = ['#6355FF', '#5240F5'];
 
-const Btn = ({ icon: Ico, onPress, label, color = '#334155', size = 20, cls = 'w-10 h-10' }: any) => (
-  <Pressable accessibilityLabel={label} onPress={onPress} className={`${cls} rounded-full items-center justify-center active:opacity-50`}>
+const formatNow = (): string =>
+  new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+const formatDuration = (sec: number): string =>
+  `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+
+const BrandLogo = ({ size = 84 }: { size?: number }) => (
+  <Svg width={size} height={size} viewBox="0 0 88 88" fill="none">
+    <Defs>
+      <SvgGradient id="brandBubbleGrad" x1="12" y1="10" x2="76" y2="78" gradientUnits="userSpaceOnUse">
+        <Stop offset="0" stopColor="#6D5BFF" />
+        <Stop offset="1" stopColor="#4F3DF5" />
+      </SvgGradient>
+    </Defs>
+    <Path
+      d="M44 10C24.1 10 8 24.4 8 42.2C8 50.6 11.6 58.3 17.5 64L12.5 76.5C12.1 77.5 13.1 78.4 14.1 78L29.1 71.8C33.7 73.5 38.7 74.4 44 74.4C63.9 74.4 80 60 80 42.2C80 24.4 63.9 10 44 10Z"
+      fill="url(#brandBubbleGrad)"
+    />
+    <Circle cx="30" cy="42.5" r="4.8" fill="#FFFFFF" />
+    <Circle cx="44" cy="42.5" r="4.8" fill="#FFFFFF" />
+    <Circle cx="58" cy="42.5" r="4.8" fill="#FFFFFF" />
+  </Svg>
+);
+
+const WelcomeWaves = () => (
+  <View pointerEvents="none" className="absolute bottom-0 left-0 right-0 h-[52%]">
+    <Svg width="100%" height="100%" viewBox="0 0 390 420" preserveAspectRatio="none">
+      <Defs>
+        <SvgGradient id="waveBack" x1="0" y1="0" x2="1" y2="1">
+          <Stop offset="0" stopColor="#DDD6FE" stopOpacity="0.85" />
+          <Stop offset="1" stopColor="#C7D2FE" stopOpacity="0.95" />
+        </SvgGradient>
+        <SvgGradient id="waveFront" x1="0" y1="0" x2="1" y2="1">
+          <Stop offset="0" stopColor="#A5F3FC" stopOpacity="0.55" />
+          <Stop offset="0.55" stopColor="#C4B5FD" stopOpacity="0.72" />
+          <Stop offset="1" stopColor="#E9D5FF" stopOpacity="0.95" />
+        </SvgGradient>
+      </Defs>
+      <Path
+        d="M0 95 C 95 25, 195 155, 300 80 C 340 52, 370 60, 390 75 L 390 420 L 0 420 Z"
+        fill="url(#waveBack)"
+      />
+      <Path
+        d="M0 155 C 110 95, 225 180, 330 90 C 355 68, 378 72, 390 85 L 390 420 L 0 420 Z"
+        fill="url(#waveFront)"
+      />
+    </Svg>
+  </View>
+);
+
+interface BtnProps {
+  icon: LucideIcon;
+  onPress: () => void;
+  label: string;
+  color?: string;
+  size?: number;
+  cls?: string;
+}
+
+const Btn = ({ icon: Ico, onPress, label, color = '#334155', size = 20, cls = 'w-10 h-10' }: BtnProps) => (
+  <Pressable
+    accessibilityRole="button"
+    accessibilityLabel={label}
+    onPress={onPress}
+    className={`${cls} rounded-full items-center justify-center active:opacity-60`}
+  >
     <Ico size={size} color={color} />
   </Pressable>
 );
-const Avatar = ({ c, size = 48 }: any) => (
-  <LinearGradient colors={c.colors} style={{ width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center' }}>
-    {c.isGroup ? <I.Users size={size * 0.42} color="white" /> : <Text className="text-white font-bold">{c.initials}</Text>}
-  </LinearGradient>
-);
-const Primary = ({ title, onPress }: any) => (
-  <Pressable onPress={onPress} className="self-stretch active:opacity-80">
-    <LinearGradient colors={BRAND} style={{ borderRadius: 99, paddingVertical: 15, alignItems: 'center' }}>
+
+interface AvatarProps {
+  initials: string;
+  colors: GradientPair;
+  isGroup?: boolean;
+  size?: number;
+  showOnline?: boolean;
+  showAddBadge?: boolean;
+}
+
+const Avatar = ({
+  initials,
+  colors,
+  isGroup = false,
+  size = 48,
+  showOnline = false,
+  showAddBadge = false,
+}: AvatarProps) => {
+  const dotSize = Math.max(12, Math.round(size * 0.25));
+  return (
+    <View style={{ width: size, height: size }}>
+      <LinearGradient
+        colors={[colors[0], colors[1]]}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        {isGroup ? (
+          <I.Users size={size * 0.42} color="#FFFFFF" />
+        ) : (
+          <Text style={{ fontSize: Math.max(13, Math.round(size * 0.34)) }} className="text-white font-bold">
+            {initials}
+          </Text>
+        )}
+      </LinearGradient>
+      {showAddBadge ? (
+        <View
+          style={{ width: dotSize + 6, height: dotSize + 6, borderRadius: (dotSize + 6) / 2 }}
+          className="absolute -bottom-0.5 -right-0.5 bg-[#5B4BFF] border-2 border-white items-center justify-center"
+        >
+          <I.Plus size={11} color="#FFFFFF" strokeWidth={3} />
+        </View>
+      ) : showOnline ? (
+        <View
+          style={{ width: dotSize, height: dotSize, borderRadius: dotSize / 2 }}
+          className="absolute bottom-0 right-0 bg-[#22C55E] border-2 border-white"
+        />
+      ) : null}
+    </View>
+  );
+};
+
+const Primary = ({ title, onPress }: { title: string; onPress: () => void }) => (
+  <Pressable accessibilityRole="button" onPress={onPress} className="self-stretch active:opacity-85">
+    <LinearGradient
+      colors={[BRAND[0], BRAND[1]]}
+      style={{ borderRadius: 999, paddingVertical: 15, alignItems: 'center' }}
+    >
       <Text className="text-white font-semibold text-base">{title}</Text>
     </LinearGradient>
   </Pressable>
 );
-const Header = ({ title, back, right }: any) => (
-  <View className="flex-row items-center px-3 py-2 gap-2">
+
+interface HeaderProps {
+  title: string;
+  back?: () => void;
+  left?: React.ReactNode;
+  right?: React.ReactNode;
+}
+
+const Header = ({ title, back, left, right }: HeaderProps) => (
+  <View className="flex-row items-center px-4 py-2.5 gap-2">
     {back && <Btn icon={I.ArrowLeft} label="Back" onPress={back} />}
-    <Text className="flex-1 text-[21px] font-bold text-[#18183B] px-2">{title}</Text>
+    {left}
+    <Text className="flex-1 text-[21px] font-bold text-[#18183B]">{title}</Text>
     {right}
   </View>
 );
-const Row = ({ left, title, sub, right, onPress }: any) => (
-  <Pressable onPress={onPress} className="flex-row items-center gap-3 px-5 py-3 active:bg-slate-50">
+
+interface RowProps {
+  left?: React.ReactNode;
+  title: string;
+  sub?: React.ReactNode;
+  right?: React.ReactNode;
+  onPress?: () => void;
+}
+
+const Row = ({ left, title, sub, right, onPress }: RowProps) => (
+  <Pressable
+    onPress={onPress}
+    disabled={!onPress}
+    className="flex-row items-center gap-3 px-5 py-3 active:bg-slate-50"
+  >
     {left}
     <View className="flex-1">
-      <Text className="text-[15px] font-bold text-slate-900">{title}</Text>
-      {!!sub && <Text numberOfLines={1} className="text-[13px] text-slate-500">{sub}</Text>}
+      <Text numberOfLines={1} className="text-[15px] font-bold text-slate-900">
+        {title}
+      </Text>
+      {typeof sub === 'string' ? (
+        sub.length > 0 ? (
+          <Text numberOfLines={1} className="text-[13px] text-slate-500 mt-0.5">
+            {sub}
+          </Text>
+        ) : null
+      ) : (
+        sub
+      )}
     </View>
     {right}
   </Pressable>
 );
-const Sheet = ({ visible, close, children }: any) => (
-  <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>
-    <Pressable className="flex-1 bg-black/40" onPress={close} />
-    <View className="bg-white rounded-t-[30px] p-6 gap-3">{children}</View>
-  </Modal>
-);
+
+interface SheetProps {
+  visible: boolean;
+  close: () => void;
+  children: React.ReactNode;
+}
+
+const Sheet = ({ visible, close, children }: SheetProps) => {
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>
+      <Pressable className="flex-1 bg-black/40" onPress={close} />
+      <View
+        style={{ paddingBottom: Math.max(insets.bottom + 12, 24) }}
+        className="bg-white rounded-t-[30px] px-6 pt-5 gap-3"
+      >
+        <View className="w-10 h-1 rounded-full bg-slate-200 self-center mb-1" />
+        {children}
+      </View>
+    </Modal>
+  );
+};
 
 function Main() {
-  const [screen, setScreen] = useState('welcome');
-  const [tab, setTab] = useState('chats');
-  const [id, setId] = useState('ayesha');
-  const [chats, setChats] = useState<any[]>(state.chats);
-  const [q, setQ] = useState('');
-  const [text, setText] = useState('');
-  const [tray, setTray] = useState('');
-  const [sheet, setSheet] = useState('');
-  const [story, setStory] = useState<any>(null);
-  const [photo, setPhoto] = useState('');
-  const [mediaTab, setMediaTab] = useState('Media');
-  const [call, setCall] = useState<any>({ sec: 0 });
-  const [about, setAbout] = useState(state.profileAbout);
-  const [editing, setEditing] = useState(false);
-  const [prefs, setPrefs] = useState<any>(state.settings);
-  const feed = useRef<ScrollView>(null);
-  const c = CONTACTS[id];
-  const chat = chats.find((x) => x.id === id) || { id, messages: [] };
+  const [screen, setScreen] = useState<ScreenName>('welcome');
+  const [prevScreen, setPrevScreen] = useState<ScreenName>('home');
+  const [tab, setTab] = useState<HomeTab>('chats');
+  const [id, setId] = useState<string>('ayesha');
+  const [chats, setChats] = useState<ChatThread[]>(INITIAL_CHATS);
+  const [callLogs, setCallLogs] = useState<CallLog[]>(INITIAL_CALL_LOGS);
+  const [q, setQ] = useState<string>('');
+  const [text, setText] = useState<string>('');
+  const [tray, setTray] = useState<TrayMode>('');
+  const [sheet, setSheet] = useState<SheetMode>('');
+  const [story, setStory] = useState<Story | null>(null);
+  const [photo, setPhoto] = useState<ImageSourcePropType | null>(null);
+  const [mediaTab, setMediaTab] = useState<MediaTab>('Media');
+  const [call, setCall] = useState<CallState>({ sec: 0, video: false, mute: false, speaker: false });
+  const [about, setAbout] = useState<string>(PROFILE_DEFAULTS.about);
+  const [editing, setEditing] = useState<boolean>(false);
+  const [prefs, setPrefs] = useState<SettingsPrefs>(INITIAL_SETTINGS);
+  const [cacheSizeMb, setCacheSizeMb] = useState<number>(42.6);
+  const [loginEmail, setLoginEmail] = useState<string>('');
+  const [loginPassword, setLoginPassword] = useState<string>('');
 
-  const open = (next: string) => { setId(next); setChats((l) => l.map((x) => (x.id === next ? { ...x, unread: 0 } : x))); setTray(''); setSheet(''); setScreen('chat'); };
-  const push = (to: string, m: any) => setChats((l) => {
-    const old = l.find((x) => x.id === to) || { id: to, messages: [], unread: 0 };
-    return [{ ...old, preview: m.text || 'Photo', time: m.time, isVoicePreview: false, messages: [...old.messages, m] }, ...l.filter((x) => x.id !== to)];
-  });
-  const send = (extra: any) => {
-    const to = id;
-    push(to, { id: String(Date.now()), from: 'me', time: now(), ...extra });
-    setText(''); setTray('');
-    setTimeout(() => push(to, { id: `r${Date.now()}`, from: 'them', sender: CONTACTS[to].shortName, time: now(), text: AUTO_REPLIES[Math.floor(Math.random() * AUTO_REPLIES.length)] }), 1500);
-  };
-  const startCall = (next: string, video: boolean) => { setId(next); setCall({ sec: 0, video }); setScreen('call'); };
+  const feedRef = useRef<FlatList<Message>>(null);
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
-  useEffect(() => { if (screen !== 'call') return; const t = setInterval(() => setCall((v: any) => ({ ...v, sec: v.sec + 1 })), 1000); return () => clearInterval(t); }, [screen]);
+  const c = CONTACTS[id] ?? CONTACTS.ayesha;
+  const chat = useMemo(
+    () => chats.find((x) => x.id === id) ?? { id, preview: '', time: '', unread: 0, messages: [] },
+    [chats, id]
+  );
+  const totalUnread = useMemo(() => chats.reduce((sum, item) => sum + item.unread, 0), [chats]);
+  const filteredChats = useMemo(() => {
+    const query = q.trim().toLowerCase();
+    if (!query) return chats;
+    return chats.filter((x) => {
+      const contact = CONTACTS[x.id];
+      return `${contact?.name ?? ''} ${x.preview}`.toLowerCase().includes(query);
+    });
+  }, [chats, q]);
+
+  useEffect(() => {
+    return () => {
+      timersRef.current.forEach((timer) => clearTimeout(timer));
+      timersRef.current = [];
+    };
+  }, []);
+
+  useEffect(() => {
+    if (screen !== 'call') return;
+    const interval = setInterval(() => {
+      setCall((v) => ({ ...v, sec: v.sec + 1 }));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [screen]);
+
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (story || photo) {
+        setStory(null);
+        setPhoto(null);
+        return true;
+      }
+      if (sheet) {
+        setSheet('');
+        return true;
+      }
       if (screen === 'welcome' || screen === 'home') return false;
-      setScreen(screen === 'chat' || screen === 'profile' && tab === 'settings' ? 'home' : 'chat'); return true;
+      if (screen === 'call') {
+        endCall();
+        return true;
+      }
+      if (screen === 'profile' || screen === 'media') {
+        setEditing(false);
+        setScreen(prevScreen);
+        return true;
+      }
+      setScreen('home');
+      return true;
     });
     return () => sub.remove();
-  }, [screen, tab]);
+  }, [screen, prevScreen, sheet, story, photo, call.sec, call.video, id]);
 
-  let body;
-  if (screen === 'welcome') body = (
-    <LinearGradient colors={['#FFFFFF', '#FFFFFF', '#E7E5FF']} style={{ flex: 1, padding: 28 }}>
-      <View className="flex-1 items-center justify-center gap-3">
-        <LinearGradient colors={BRAND} style={{ padding: 22, borderRadius: 32 }}><I.MessageCircle size={52} color="white" /></LinearGradient>
-        <Text className="text-[32px] font-extrabold text-[#18183B]">SSE <Text className="text-[#5B4BFF]">Connect</Text></Text>
-        <Text className="text-[13.5px] font-medium text-indigo-500">Connect  •  Chat  •  Share</Text>
+  const navigateWithBack = (target: ScreenName) => {
+    setPrevScreen(screen);
+    setScreen(target);
+  };
+
+  const openChat = (nextId: string) => {
+    setId(nextId);
+    setChats((list) => list.map((x) => (x.id === nextId ? { ...x, unread: 0 } : x)));
+    setTray('');
+    setSheet('');
+    setScreen('chat');
+  };
+
+  const pushMessage = (to: string, m: Message) => {
+    const previewText =
+      m.type === 'voice'
+        ? 'Voice message'
+        : m.type === 'image'
+          ? '📷 Photo'
+          : m.type === 'file'
+            ? `📄 ${m.fileName ?? 'Attachment'}`
+            : m.text ?? '';
+
+    setChats((list) => {
+      const existing = list.find((x) => x.id === to) ?? {
+        id: to,
+        preview: '',
+        time: m.time,
+        unread: 0,
+        messages: [],
+      };
+      const updated: ChatThread = {
+        ...existing,
+        preview: previewText,
+        time: m.time,
+        isVoicePreview: m.type === 'voice',
+        messages: [...existing.messages, m],
+      };
+      return [updated, ...list.filter((x) => x.id !== to)];
+    });
+  };
+
+  const sendMessage = (extra: Omit<Message, 'id' | 'from' | 'time'>) => {
+    const to = id;
+    const message: Message = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      from: 'me',
+      time: formatNow(),
+      ...extra,
+    };
+    pushMessage(to, message);
+    setText('');
+    setTray('');
+
+    const timer = setTimeout(() => {
+      const reply: Message = {
+        id: `r-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        from: 'them',
+        sender: CONTACTS[to]?.shortName ?? 'Friend',
+        time: formatNow(),
+        type: 'text',
+        text: AUTO_REPLIES[Math.floor(Math.random() * AUTO_REPLIES.length)],
+      };
+      pushMessage(to, reply);
+      timersRef.current = timersRef.current.filter((t) => t !== timer);
+    }, 1500);
+    timersRef.current.push(timer);
+  };
+
+  const startCall = (nextId: string, video: boolean) => {
+    setId(nextId);
+    setCall({ sec: 0, video, mute: false, speaker: false });
+    navigateWithBack('call');
+  };
+
+  const endCall = () => {
+    const log: CallLog = {
+      id: `cl-${Date.now()}`,
+      contactId: id,
+      direction: 'Outgoing',
+      video: call.video,
+      time: `Today, ${formatNow()}`,
+      duration: formatDuration(call.sec),
+    };
+    setCallLogs((prev) => [log, ...prev]);
+    setScreen(prevScreen === 'call' ? 'home' : prevScreen);
+  };
+
+  const togglePref = (key: keyof SettingsPrefs) => {
+    setPrefs((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const isViewingSelfProfile = prevScreen === 'home' && tab === 'settings';
+
+  const renderChatHeader = () => (
+    <View>
+      <View className="mx-5 mb-3 flex-row items-center rounded-full bg-slate-100 px-4">
+        <I.Search size={16} color="#94a3b8" />
+        <TextInput
+          value={q}
+          onChangeText={setQ}
+          placeholder="Search chats..."
+          placeholderTextColor="#94a3b8"
+          className="flex-1 py-2.5 px-3 text-slate-800"
+        />
+        {q.length > 0 && (
+          <Pressable onPress={() => setQ('')} hitSlop={8}>
+            <I.X size={16} color="#94a3b8" />
+          </Pressable>
+        )}
       </View>
-      <Primary title="Get Started" onPress={() => setScreen('home')} />
-      <Pressable className="py-4 items-center" onPress={() => setSheet('login')}><Text className="text-[#4F40E8] font-semibold">Log In</Text></Pressable>
-    </LinearGradient>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: 20, gap: 14, paddingBottom: 10 }}
+      >
+        {STORIES.map((st) => (
+          <Pressable key={st.id} onPress={() => setStory(st)} className="items-center gap-1.5">
+            <View className="rounded-full border-2 border-[#7D6BFF] p-0.5">
+              <Avatar
+                initials={st.initials}
+                colors={st.colors}
+                size={52}
+                showAddBadge={st.isMine}
+                showOnline={!st.isMine && Boolean(st.online)}
+              />
+            </View>
+            <Text numberOfLines={1} className="text-[11px] font-medium text-slate-600 max-w-[64px]">
+              {st.name}
+            </Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+    </View>
   );
-  else if (screen === 'home') body = (
-    <View className="flex-1">
-      <Header title={tab === 'chats' ? 'SSE Connect' : tab[0].toUpperCase() + tab.slice(1)} right={<Btn icon={I.Plus} label="New chat" color="white" cls="w-10 h-10 bg-[#5B4BFF] mr-2" onPress={() => setSheet('new')} />} />
-      <ScrollView className="flex-1">
-        {tab === 'chats' && <>
-          <View className="mx-5 mb-3 flex-row items-center rounded-full bg-slate-100 px-4">
-            <I.Search size={16} color="#94a3b8" />
-            <TextInput value={q} onChangeText={setQ} placeholder="Search chats..." placeholderTextColor="#94a3b8" className="flex-1 py-2.5 px-3 text-slate-800" />
+
+  let body: React.ReactNode;
+
+  if (screen === 'welcome') {
+    body = (
+      <View className="flex-1 bg-white">
+        <WelcomeWaves />
+        <View className="flex-1 px-7 pb-8 justify-between">
+          <View className="flex-1 items-center justify-center gap-3 pt-8">
+            <BrandLogo size={88} />
+            <Text className="text-[33px] font-extrabold text-[#18183B] mt-2">
+              SSE <Text className="text-[#5B4BFF]">Connect</Text>
+            </Text>
+            <Text className="text-[13.5px] font-medium text-indigo-500">
+              Connect  •  Chat  •  Share
+            </Text>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, gap: 14 }}>
-            {STORIES.map((st: any) => (
-              <Pressable key={st.id} onPress={() => setStory(st)} className="items-center gap-1">
-                <View className="rounded-full border-2 border-[#7D6BFF] p-0.5"><Avatar c={st} /></View>
-                <Text className="text-[11px] text-slate-600">{st.name}</Text>
+          <View className="gap-2 pb-2">
+            <Primary title="Get Started" onPress={() => setScreen('home')} />
+            <Pressable className="py-3.5 items-center active:opacity-70" onPress={() => setSheet('login')}>
+              <Text className="text-[#4F40E8] font-semibold text-[15px]">Log In</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    );
+  } else if (screen === 'home') {
+    const tabItems: readonly [HomeTab, string, LucideIcon][] = [
+      ['chats', 'Chats', I.MessageCircle],
+      ['calls', 'Calls', I.Phone],
+      ['people', 'People', I.Users],
+      ['settings', 'Settings', I.Settings],
+    ];
+
+    body = (
+      <View className="flex-1 bg-white">
+        <Header
+          title={tab === 'chats' ? 'SSE Connect' : tab[0].toUpperCase() + tab.slice(1)}
+          left={tab === 'chats' ? <BrandLogo size={30} /> : undefined}
+          right={
+            <Btn
+              icon={I.Plus}
+              label="New chat"
+              color="#FFFFFF"
+              cls="w-10 h-10 bg-[#5B4BFF]"
+              onPress={() => setSheet('new')}
+            />
+          }
+        />
+
+        {tab === 'chats' ? (
+          <FlatList
+            data={filteredChats}
+            keyExtractor={(item) => item.id}
+            ListHeaderComponent={renderChatHeader}
+            ListEmptyComponent={
+              <Text className="text-center text-slate-400 py-10">No matching chats</Text>
+            }
+            renderItem={({ item }) => {
+              const contact = CONTACTS[item.id];
+              if (!contact) return null;
+              return (
+                <Row
+                  onPress={() => openChat(item.id)}
+                  left={
+                    <Avatar
+                      initials={contact.initials}
+                      colors={contact.colors}
+                      isGroup={contact.isGroup}
+                      showOnline={!contact.isGroup && contact.online}
+                    />
+                  }
+                  title={contact.name}
+                  sub={
+                    item.isVoicePreview ? (
+                      <View className="flex-row items-center gap-1 mt-0.5">
+                        <I.Mic size={13} color="#5B4BFF" />
+                        <Text className="text-[13px] text-slate-500">Voice message</Text>
+                      </View>
+                    ) : (
+                      item.preview
+                    )
+                  }
+                  right={
+                    <View className="items-end gap-1.5">
+                      <Text
+                        className={`text-[11px] ${
+                          item.unread > 0 ? 'text-[#5B4BFF] font-semibold' : 'text-slate-400'
+                        }`}
+                      >
+                        {item.time}
+                      </Text>
+                      {item.unread > 0 ? (
+                        <View className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#22C55E] items-center justify-center">
+                          <Text className="text-white text-[11px] font-bold">{item.unread}</Text>
+                        </View>
+                      ) : item.hasCallIcon ? (
+                        <I.Phone size={15} color="#94a3b8" />
+                      ) : null}
+                    </View>
+                  }
+                />
+              );
+            }}
+          />
+        ) : tab === 'calls' ? (
+          <FlatList
+            data={callLogs}
+            keyExtractor={(item) => item.id}
+            renderItem={({ item }) => {
+              const contact = CONTACTS[item.contactId];
+              if (!contact) return null;
+              return (
+                <Row
+                  left={
+                    <Avatar
+                      initials={contact.initials}
+                      colors={contact.colors}
+                      isGroup={contact.isGroup}
+                      showOnline={!contact.isGroup && contact.online}
+                    />
+                  }
+                  title={contact.name}
+                  sub={`${item.direction}${item.duration ? ` (${item.duration})` : ''} · ${item.time}`}
+                  right={
+                    <Btn
+                      icon={item.video ? I.Video : I.Phone}
+                      label={`Call ${contact.name}`}
+                      color="#5B4BFF"
+                      onPress={() => startCall(item.contactId, item.video)}
+                    />
+                  }
+                />
+              );
+            }}
+          />
+        ) : tab === 'people' ? (
+          <FlatList
+            data={Object.values(CONTACTS)}
+            keyExtractor={(item) => item.id}
+            renderItem={({ item }) => (
+              <Row
+                left={
+                  <Avatar
+                    initials={item.initials}
+                    colors={item.colors}
+                    isGroup={item.isGroup}
+                    showOnline={!item.isGroup && item.online}
+                  />
+                }
+                title={item.name}
+                sub={item.about}
+                onPress={() => openChat(item.id)}
+              />
+            )}
+          />
+        ) : (
+          <ScrollView className="flex-1">
+            <Row
+              left={
+                <Avatar
+                  initials={PROFILE_DEFAULTS.initials}
+                  colors={PROFILE_DEFAULTS.colors}
+                  showOnline
+                />
+              }
+              title={PROFILE_DEFAULTS.name}
+              sub={about}
+              right={<I.ChevronRight size={18} color="#94a3b8" />}
+              onPress={() => navigateWithBack('profile')}
+            />
+            {(
+              [
+                ['notifications', 'Notifications'],
+                ['callRingtone', 'Call ringtone'],
+                ['readReceipts', 'Read receipts'],
+                ['lastSeen', 'Last seen'],
+              ] as readonly [keyof SettingsPrefs, string][]
+            ).map(([k, label]) => (
+              <Row
+                key={k}
+                title={label}
+                right={
+                  <Switch
+                    value={prefs[k]}
+                    onValueChange={() => togglePref(k)}
+                    trackColor={{ false: '#CBD5E1', true: '#A5B4FC' }}
+                    thumbColor={prefs[k] ? '#5B4BFF' : '#F8FAFC'}
+                  />
+                }
+              />
+            ))}
+            <Row
+              left={<I.LogOut size={19} color="#EF4444" />}
+              title="Log out"
+              onPress={() => {
+                setScreen('welcome');
+                setTab('chats');
+              }}
+            />
+          </ScrollView>
+        )}
+
+        <View className="flex-row border-t border-slate-100 py-2 bg-white">
+          {tabItems.map(([k, label, Ico]) => {
+            const active = tab === k;
+            return (
+              <Pressable
+                key={k}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                onPress={() => setTab(k)}
+                className="flex-1 items-center gap-1 py-0.5"
+              >
+                <View className="relative">
+                  <Ico size={21} color={active ? '#5B4BFF' : '#94a3b8'} />
+                  {k === 'chats' && totalUnread > 0 && (
+                    <View className="w-2.5 h-2.5 rounded-full bg-[#EF4444] border border-white absolute -top-0.5 -right-1" />
+                  )}
+                </View>
+                <Text className={`text-[11px] ${active ? 'text-[#5B4BFF] font-bold' : 'text-slate-400'}`}>
+                  {label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    );
+  } else if (screen === 'chat') {
+    const isMintTheme = c.bubbleTheme === 'mint';
+
+    body = (
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        className="flex-1 bg-[#F9F9FC]"
+      >
+        <View className="flex-row items-center px-2 py-2 bg-white border-b border-slate-100">
+          <Btn icon={I.ArrowLeft} label="Back" onPress={() => setScreen('home')} />
+          <Pressable
+            className="flex-1 flex-row items-center gap-2.5"
+            onPress={() => navigateWithBack('profile')}
+          >
+            <Avatar
+              initials={c.initials}
+              colors={c.colors}
+              isGroup={c.isGroup}
+              size={40}
+              showOnline={!c.isGroup && c.online}
+            />
+            <View className="flex-1">
+              <Text numberOfLines={1} className="font-bold text-slate-900 text-[15px]">
+                {c.name}
+              </Text>
+              <Text className="text-xs text-emerald-500">{c.status}</Text>
+            </View>
+          </Pressable>
+          {!c.isGroup && <Btn icon={I.Phone} label="Voice call" onPress={() => startCall(id, false)} />}
+          <Btn icon={I.Video} label="Video call" onPress={() => startCall(id, true)} />
+          <Btn icon={I.MoreVertical} label="Media and files" onPress={() => navigateWithBack('media')} />
+        </View>
+
+        <FlatList
+          ref={feedRef}
+          data={chat.messages}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={{ padding: 16, gap: 10 }}
+          onContentSizeChange={() => feedRef.current?.scrollToEnd({ animated: true })}
+          renderItem={({ item: m }) => {
+            const mine = m.from === 'me';
+            const bubbleBg = mine
+              ? isMintTheme
+                ? 'self-end bg-[#DCF8C6]'
+                : 'self-end bg-[#5B4BFF]'
+              : 'self-start bg-white border border-slate-100';
+            const bodyColor = mine && !isMintTheme ? 'text-white' : 'text-slate-800';
+            const timeColor = mine
+              ? isMintTheme
+                ? 'text-emerald-700/70'
+                : 'text-indigo-200'
+              : 'text-slate-400';
+
+            return (
+              <View className={`max-w-[80%] rounded-2xl p-3 ${bubbleBg}`}>
+                {!mine && c.isGroup && !!m.sender && (
+                  <Text className="text-xs font-bold text-[#5B4BFF] mb-1">{m.sender}</Text>
+                )}
+                {m.src ? (
+                  <Pressable onPress={() => setPhoto(m.src ?? null)}>
+                    <Image source={m.src} className="w-56 h-36 rounded-xl" resizeMode="cover" />
+                  </Pressable>
+                ) : m.type === 'voice' ? (
+                  <View className="flex-row items-center gap-2">
+                    <I.Play size={15} color={mine && !isMintTheme ? '#FFFFFF' : '#5B4BFF'} />
+                    <Text className={bodyColor}>Voice message · {m.duration ?? '0:05'}</Text>
+                  </View>
+                ) : m.type === 'file' ? (
+                  <View className="flex-row items-center gap-2">
+                    <I.FileText size={16} color={mine && !isMintTheme ? '#FFFFFF' : '#5B4BFF'} />
+                    <Text className={bodyColor}>
+                      {m.fileName ?? 'Attachment'}
+                      {m.fileSize ? ` (${m.fileSize})` : ''}
+                    </Text>
+                  </View>
+                ) : (
+                  <Text className={bodyColor}>{m.text}</Text>
+                )}
+                <Text className={`text-[10px] self-end mt-1 ${timeColor}`}>
+                  {m.time}
+                  {mine ? ' ✓✓' : ''}
+                </Text>
+              </View>
+            );
+          }}
+        />
+
+        {tray === 'emoji' && (
+          <View className="flex-row flex-wrap bg-white px-3 py-2 border-t border-slate-100">
+            {EMOJIS.map((emoji) => (
+              <Pressable key={emoji} className="p-2" onPress={() => setText((prev) => prev + emoji)}>
+                <Text className="text-2xl">{emoji}</Text>
               </Pressable>
             ))}
-          </ScrollView>
-          {chats.filter((x) => `${CONTACTS[x.id].name} ${x.preview}`.toLowerCase().includes(q.toLowerCase())).map((x) => (
-            <Row key={x.id} onPress={() => open(x.id)} left={<Avatar c={CONTACTS[x.id]} />} title={CONTACTS[x.id].name} sub={x.isVoicePreview ? '🎤 Voice message' : x.preview}
-              right={<View className="items-end gap-1"><Text className="text-[11px] text-slate-400">{x.time}</Text>{x.unread > 0 && <View className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#22C55E] items-center justify-center"><Text className="text-white text-[11px] font-bold">{x.unread}</Text></View>}</View>} />
-          ))}
-        </>}
-        {tab === 'calls' && state.callLogs.map((l: any, n: number) => (
-          <Row key={n} left={<Avatar c={CONTACTS[l.contactId]} />} title={CONTACTS[l.contactId].name} sub={`${l.direction} · ${l.time || ''}`} right={<Btn icon={I.Phone} label="Call" color="#5B4BFF" onPress={() => startCall(l.contactId, false)} />} />
-        ))}
-        {tab === 'people' && Object.values(CONTACTS).map((p: any) => <Row key={p.id} left={<Avatar c={p} />} title={p.name} sub={p.about} onPress={() => open(p.id)} />)}
-        {tab === 'settings' && <>
-          <Row title="My profile" sub={about} onPress={() => setScreen('profile')} />
-          {Object.keys(prefs).map((k) => <Row key={k} title={{ notifications: 'Notifications', callRingtone: 'Call ringtone', readReceipts: 'Read receipts', lastSeen: 'Last seen' }[k] || k} right={<Switch value={prefs[k]} onValueChange={(v) => setPrefs({ ...prefs, [k]: v })} />} />)}
-          <Row title="Log out" onPress={() => { setScreen('welcome'); setTab('chats'); }} />
-        </>}
-      </ScrollView>
-      <View className="flex-row border-t border-slate-100 py-2">
-        {[['chats', 'Chats', I.MessageCircle], ['calls', 'Calls', I.Phone], ['people', 'People', I.Users], ['settings', 'Settings', I.Settings]].map(([k, l, Ico]: any) => (
-          <Pressable key={k} onPress={() => setTab(k)} className="flex-1 items-center gap-1"><Ico size={21} color={tab === k ? '#5B4BFF' : '#94a3b8'} /><Text className={`text-[11px] ${tab === k ? 'text-[#5B4BFF] font-bold' : 'text-slate-400'}`}>{l}</Text></Pressable>
-        ))}
-      </View>
-    </View>
-  );
-  else if (screen === 'chat') body = (
-    <KeyboardAvoidingView behavior="padding" className="flex-1 bg-[#F9F9FC]">
-      <View className="flex-row items-center px-2 py-2 bg-white border-b border-slate-100">
-        <Btn icon={I.ArrowLeft} label="Back" onPress={() => setScreen('home')} />
-        <Pressable className="flex-1 flex-row items-center gap-2" onPress={() => setScreen('profile')}>
-          <Avatar c={c} size={40} />
-          <View className="flex-1"><Text numberOfLines={1} className="font-bold text-slate-900">{c.name}</Text><Text className="text-xs text-emerald-500">{c.status}</Text></View>
-        </Pressable>
-        {!c.isGroup && <Btn icon={I.Phone} label="Voice call" onPress={() => startCall(id, false)} />}
-        <Btn icon={I.Video} label="Video call" onPress={() => startCall(id, true)} />
-        <Btn icon={I.MoreVertical} label="Media and files" onPress={() => setScreen('media')} />
-      </View>
-      <ScrollView ref={feed} onContentSizeChange={() => feed.current?.scrollToEnd()} contentContainerStyle={{ padding: 16, gap: 10 }}>
-        {chat.messages.map((m: any) => {
-          const mine = m.from === 'me';
-          return (
-            <View key={m.id} className={`max-w-[80%] rounded-2xl p-3 ${mine ? 'self-end bg-[#5B4BFF]' : 'self-start bg-white border border-slate-100'}`}>
-              {!mine && c.isGroup && <Text className="text-xs font-bold text-[#5B4BFF]">{m.sender}</Text>}
-              {m.src ? <Pressable onPress={() => setPhoto(m.src)}><Image source={{ uri: m.src }} className="w-56 h-36 rounded-xl" /></Pressable>
-                : <Text className={mine ? 'text-white' : 'text-slate-800'}>{m.text || (m.type === 'voice' ? `▶ Voice message ${m.duration || ''}` : m.fileName || 'Attachment')}</Text>}
-              <Text className={`text-[10px] self-end ${mine ? 'text-indigo-200' : 'text-slate-400'}`}>{m.time}</Text>
-            </View>
-          );
-        })}
-      </ScrollView>
-      {tray === 'emoji' && <View className="flex-row flex-wrap bg-white p-2">{EMOJIS.map((e: string) => <Pressable key={e} className="p-2" onPress={() => setText((t) => t + e)}><Text className="text-2xl">{e}</Text></Pressable>)}</View>}
-      {tray === 'attach' && <View className="flex-row bg-white p-2 gap-4 justify-center">
-        <Btn icon={I.Image} label="Send sample photo" onPress={() => send({ type: 'image', src: MEDIA[0] })} />
-        <Btn icon={I.FileText} label="Send sample file" onPress={() => send({ type: 'file', text: '📄 project.pdf' })} />
-      </View>}
-      <View className="flex-row items-center bg-white px-2 py-2 gap-1">
-        <Btn icon={I.Plus} label="Attach" onPress={() => setTray(tray === 'attach' ? '' : 'attach')} />
-        <View className="flex-1 flex-row items-center rounded-full bg-slate-100 pl-4">
-          <TextInput value={text} onChangeText={setText} placeholder="Type a message..." placeholderTextColor="#94a3b8" className="flex-1 py-2 text-slate-800" />
-          <Btn icon={I.Smile} label="Emoji" onPress={() => setTray(tray === 'emoji' ? '' : 'emoji')} />
-        </View>
-        <Btn icon={text.trim() ? I.Send : I.Mic} label="Send" color="white" cls="w-11 h-11 bg-[#5B4BFF]" onPress={() => send(text.trim() ? { text: text.trim() } : { type: 'voice', duration: '0:05' })} />
-      </View>
-    </KeyboardAvoidingView>
-  );
-  else if (screen === 'call') body = (
-    <LinearGradient colors={['#1E222B', '#111318']} style={{ flex: 1, alignItems: 'center', padding: 28 }}>
-      {call.video && <Image source={{ uri: MEDIA[0] }} className="absolute inset-0 opacity-40" />}
-      <View className="flex-1 items-center justify-center gap-3">
-        <Avatar c={c} size={128} />
-        <Text className="text-2xl font-bold text-white">{c.name}</Text>
-        <Text className="text-white/70">{String(Math.floor(call.sec / 60)).padStart(2, '0')}:{String(call.sec % 60).padStart(2, '0')}</Text>
-      </View>
-      <View className="flex-row gap-7 mb-8">
-        {[['mute', 'Mute', I.MicOff], ['video', 'Video', I.Video], ['speaker', 'Speaker', I.Volume2]].map(([k, l, Ico]: any) => (
-          <View key={k} className="items-center gap-2">
-            <Btn icon={Ico} label={l} color={call[k] ? '#111318' : 'white'} cls={`w-14 h-14 ${call[k] ? 'bg-white' : 'bg-white/10'}`} onPress={() => setCall({ ...call, [k]: !call[k] })} />
-            <Text className="text-xs text-white">{l}</Text>
           </View>
-        ))}
+        )}
+
+        {tray === 'attach' && (
+          <View className="flex-row bg-white py-3 gap-6 justify-center border-t border-slate-100">
+            <Pressable
+              onPress={() => sendMessage({ type: 'image', src: ASSETS.hunza })}
+              className="items-center gap-1"
+            >
+              <View className="w-11 h-11 rounded-full bg-indigo-50 items-center justify-center">
+                <I.Image size={20} color="#5B4BFF" />
+              </View>
+              <Text className="text-xs text-slate-600">Photo</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => sendMessage({ type: 'file', fileName: 'project.pdf', fileSize: '2.4 MB' })}
+              className="items-center gap-1"
+            >
+              <View className="w-11 h-11 rounded-full bg-emerald-50 items-center justify-center">
+                <I.FileText size={20} color="#10B981" />
+              </View>
+              <Text className="text-xs text-slate-600">Document</Text>
+            </Pressable>
+          </View>
+        )}
+
+        <View className="flex-row items-center bg-white px-2 py-2 gap-1 border-t border-slate-100">
+          <Btn
+            icon={I.Plus}
+            label="Attach"
+            onPress={() => setTray(tray === 'attach' ? '' : 'attach')}
+          />
+          <View className="flex-1 flex-row items-center rounded-full bg-slate-100 pl-4">
+            <TextInput
+              value={text}
+              onChangeText={setText}
+              placeholder="Type a message..."
+              placeholderTextColor="#94a3b8"
+              className="flex-1 py-2.5 text-slate-800"
+            />
+            <Btn
+              icon={I.Smile}
+              label="Emoji"
+              onPress={() => setTray(tray === 'emoji' ? '' : 'emoji')}
+            />
+          </View>
+          <Btn
+            icon={text.trim() ? I.Send : I.Mic}
+            label={text.trim() ? 'Send message' : 'Send voice message'}
+            color="#FFFFFF"
+            cls="w-11 h-11 bg-[#5B4BFF]"
+            onPress={() =>
+              sendMessage(
+                text.trim()
+                  ? { type: 'text', text: text.trim() }
+                  : { type: 'voice', duration: '0:05' }
+              )
+            }
+          />
+        </View>
+      </KeyboardAvoidingView>
+    );
+  } else if (screen === 'call') {
+    const controls: readonly [keyof Pick<CallState, 'mute' | 'video' | 'speaker'>, string, LucideIcon][] = [
+      ['mute', 'Mute', I.MicOff],
+      ['video', 'Video', I.Video],
+      ['speaker', 'Speaker', I.Volume2],
+    ];
+
+    body = (
+      <LinearGradient
+        colors={['#1E222B', '#111318']}
+        style={{ flex: 1, alignItems: 'center', padding: 28 }}
+      >
+        {call.video && (
+          <Image source={ASSETS.hunza} className="absolute inset-0 w-full h-full opacity-35" resizeMode="cover" />
+        )}
+        <View className="flex-1 items-center justify-center gap-3">
+          <View className="rounded-full border-4 border-white/20 p-1">
+            <Avatar initials={c.initials} colors={c.colors} isGroup={c.isGroup} size={124} />
+          </View>
+          <Text className="text-2xl font-bold text-white mt-2">{c.name}</Text>
+          <Text className="text-white/75 text-base font-medium">{formatDuration(call.sec)}</Text>
+        </View>
+        <View className="flex-row gap-7 mb-8">
+          {controls.map(([k, label, Ico]) => {
+            const active = call[k];
+            return (
+              <View key={k} className="items-center gap-2">
+                <Btn
+                  icon={Ico}
+                  label={label}
+                  color={active ? '#111318' : '#FFFFFF'}
+                  cls={`w-14 h-14 ${active ? 'bg-white' : 'bg-white/15'}`}
+                  onPress={() => setCall((prev) => ({ ...prev, [k]: !prev[k] }))}
+                />
+                <Text className="text-xs text-white/90">{label}</Text>
+              </View>
+            );
+          })}
+        </View>
+        <Btn
+          icon={I.PhoneOff}
+          label="End call"
+          color="#FFFFFF"
+          cls="w-16 h-16 bg-red-500"
+          onPress={endCall}
+        />
+      </LinearGradient>
+    );
+  } else if (screen === 'media') {
+    const tabs: readonly MediaTab[] = ['Media', 'Files', 'Links'];
+    body = (
+      <View className="flex-1 bg-white">
+        <Header title="Media & Files" back={() => setScreen(prevScreen)} />
+        <View className="flex-row mx-5 p-1 rounded-full bg-slate-100 mb-2">
+          {tabs.map((t) => (
+            <Pressable
+              key={t}
+              onPress={() => setMediaTab(t)}
+              className={`flex-1 py-2 items-center rounded-full ${mediaTab === t ? 'bg-[#E7E5FF]' : ''}`}
+            >
+              <Text className={mediaTab === t ? 'text-[#4C3AE8] font-semibold' : 'text-slate-500'}>
+                {t}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+        <ScrollView>
+          {mediaTab === 'Media' && (
+            <View className="flex-row flex-wrap gap-2 p-4">
+              {MEDIA.map((imgSrc, idx) => (
+                <Pressable key={idx} className="w-[31%] aspect-square" onPress={() => setPhoto(imgSrc)}>
+                  <Image source={imgSrc} className="w-full h-full rounded-2xl" resizeMode="cover" />
+                </Pressable>
+              ))}
+            </View>
+          )}
+          {mediaTab === 'Files' &&
+            SHARED_FILES.map((file) => (
+              <Row
+                key={file.id}
+                left={
+                  <View className="w-10 h-10 rounded-xl bg-indigo-50 items-center justify-center">
+                    {file.kind === 'audio' ? (
+                      <I.Music size={20} color="#EC4899" />
+                    ) : (
+                      <I.FileText size={20} color="#5B4BFF" />
+                    )}
+                  </View>
+                }
+                title={file.name}
+                sub={file.size}
+              />
+            ))}
+          {mediaTab === 'Links' &&
+            SHARED_LINKS.map((link) => (
+              <Row
+                key={link.id}
+                left={
+                  <View className="w-10 h-10 rounded-xl bg-indigo-50 items-center justify-center">
+                    <I.Link size={19} color="#5B4BFF" />
+                  </View>
+                }
+                title={link.title}
+                sub={link.url}
+              />
+            ))}
+        </ScrollView>
       </View>
-      <Btn icon={I.PhoneOff} label="End call" color="white" cls="w-16 h-16 bg-red-500" onPress={() => setScreen('chat')} />
-    </LinearGradient>
-  );
-  else if (screen === 'media') body = (
-    <View className="flex-1">
-      <Header title="Media & Files" back={() => setScreen('chat')} />
-      <View className="flex-row mx-5 p-1 rounded-full bg-slate-50">
-        {['Media', 'Files', 'Links'].map((t) => <Pressable key={t} onPress={() => setMediaTab(t)} className={`flex-1 py-2 items-center rounded-full ${mediaTab === t ? 'bg-[#E7E5FF]' : ''}`}><Text className={mediaTab === t ? 'text-[#4C3AE8] font-semibold' : 'text-slate-500'}>{t}</Text></Pressable>)}
-      </View>
-      <ScrollView>
-        {mediaTab === 'Media' && <View className="flex-row flex-wrap gap-2 p-4">{MEDIA.map((u: string, n: number) => <Pressable key={n} className="w-[31%] aspect-square" onPress={() => setPhoto(u)}><Image source={{ uri: u }} className="w-full h-full rounded-2xl" /></Pressable>)}</View>}
-        {mediaTab === 'Files' && ['project.pdf', 'song.mp3', 'design.pdf'].map((f) => <Row key={f} left={<I.FileText color="#5B4BFF" />} title={f} />)}
-        {mediaTab === 'Links' && <Row left={<I.Link color="#5B4BFF" />} title="Trip itinerary" sub="example.com/trip" />}
+    );
+  } else {
+    const profileRows: readonly [SheetMode, LucideIcon, string, string][] = [
+      ['Notifications', I.Bell, '#5B4BFF', 'bg-indigo-50'],
+      ['Privacy', I.Lock, '#10B981', 'bg-emerald-50'],
+      ['Data & Storage', I.Layers, '#0EA5E9', 'bg-sky-50'],
+      ['Help & Support', I.HelpCircle, '#F59E0B', 'bg-amber-50'],
+    ];
+
+    body = (
+      <ScrollView className="flex-1 bg-white">
+        <View className="relative">
+          <Image source={BANNER} className="w-full h-44" resizeMode="cover" />
+          <View className="absolute top-3 left-3 right-3 flex-row justify-between">
+            <Btn
+              icon={I.ArrowLeft}
+              label="Back"
+              color="#FFFFFF"
+              cls="w-10 h-10 bg-black/35"
+              onPress={() => {
+                setEditing(false);
+                setScreen(prevScreen);
+              }}
+            />
+            <Btn
+              icon={I.Settings}
+              label="Settings"
+              color="#FFFFFF"
+              cls="w-10 h-10 bg-black/35"
+              onPress={() => setSheet('Notifications')}
+            />
+          </View>
+        </View>
+
+        <View className="-mt-7 rounded-t-[30px] bg-white items-center overflow-visible pb-4">
+          <View className="-mt-12 rounded-full border-4 border-white shadow-sm">
+            <Avatar
+              initials={isViewingSelfProfile ? PROFILE_DEFAULTS.initials : c.initials}
+              colors={isViewingSelfProfile ? PROFILE_DEFAULTS.colors : c.colors}
+              isGroup={!isViewingSelfProfile && c.isGroup}
+              size={96}
+            />
+          </View>
+          <Text className="text-xl font-bold text-slate-900 mt-2">
+            {isViewingSelfProfile ? PROFILE_DEFAULTS.name : c.name}
+          </Text>
+          <Text className="text-emerald-500 font-medium text-sm">
+            {isViewingSelfProfile ? 'Online' : c.status}
+          </Text>
+        </View>
+
+        <View className="border-t border-slate-100">
+          <Row
+            title="About"
+            sub={editing ? '' : isViewingSelfProfile ? about : c.about}
+            right={
+              isViewingSelfProfile ? (
+                <Btn
+                  icon={editing ? I.Check : I.Pencil}
+                  label={editing ? 'Save about' : 'Edit about'}
+                  onPress={() => setEditing((prev) => !prev)}
+                />
+              ) : undefined
+            }
+          />
+          {editing && (
+            <TextInput
+              value={about}
+              onChangeText={setAbout}
+              placeholder="Write something about yourself..."
+              className="mx-5 mb-3 border border-slate-200 rounded-xl p-3 text-slate-800"
+            />
+          )}
+        </View>
+
+        <View className="border-t border-slate-100 pt-1">
+          {profileRows.map(([title, Ico, iconColor, iconBg]) => (
+            <Row
+              key={title}
+              left={
+                <View className={`w-10 h-10 rounded-xl ${iconBg} items-center justify-center`}>
+                  <Ico size={20} color={iconColor} />
+                </View>
+              }
+              title={title}
+              right={<I.ChevronRight size={18} color="#94a3b8" />}
+              onPress={() => setSheet(title)}
+            />
+          ))}
+        </View>
       </ScrollView>
-    </View>
-  );
-  else body = (
-    <ScrollView>
-      <Image source={{ uri: BANNER || MEDIA[0] }} className="w-full h-44" />
-      <View className="absolute top-2 left-3"><Btn icon={I.ArrowLeft} label="Back" color="white" cls="w-10 h-10 bg-black/30" onPress={() => setScreen(tab === 'settings' ? 'home' : 'chat')} /></View>
-      <View className="-mt-7 rounded-t-[30px] bg-white items-center">
-        <View className="-mt-12 rounded-full border-4 border-white"><Avatar c={tab === 'settings' ? { initials: 'AK', colors: ['#8B5CF6', '#EC4899'] } : c} size={96} /></View>
-        <Text className="text-xl font-bold mt-2">{tab === 'settings' ? state.profileName : c.name}</Text>
-        <Text className="text-emerald-500">Online</Text>
-      </View>
-      <Row title="About" sub={editing ? '' : tab === 'settings' ? about : c.about} right={tab === 'settings' && <Btn icon={editing ? I.Check : I.Pencil} label="Edit about" onPress={() => setEditing(!editing)} />} />
-      {editing && <TextInput value={about} onChangeText={setAbout} className="mx-5 border border-slate-200 rounded-xl p-3" />}
-      {[['Notifications', I.Bell], ['Privacy', I.Lock], ['Data & Storage', I.Layers], ['Help & Support', I.HelpCircle]].map(([t, Ico]: any) => <Row key={t} left={<Ico size={20} color="#334155" />} title={t} right={<I.ChevronRight size={18} color="#94a3b8" />} onPress={() => setSheet(t)} />)}
-    </ScrollView>
-  );
+    );
+  }
 
   return (
-    <SafeAreaView className="flex-1 bg-white">
+    <SafeAreaView
+      style={{ flex: 1, backgroundColor: screen === 'call' ? '#1E222B' : '#FFFFFF' }}
+    >
+      <StatusBar style={screen === 'call' ? 'light' : 'dark'} />
       {body}
-      <Sheet visible={!!sheet} close={() => setSheet('')}>
-        {sheet === 'login' ? <>
-          <TextInput placeholder="Email or phone" className="border border-slate-200 rounded-xl p-3" />
-          <TextInput placeholder="Password" secureTextEntry className="border border-slate-200 rounded-xl p-3" />
-          <Primary title="Log In" onPress={() => { setSheet(''); setScreen('home'); }} />
-        </> : sheet === 'new' ? Object.values(CONTACTS).map((p: any) => <Row key={p.id} left={<Avatar c={p} size={36} />} title={p.name} onPress={() => open(p.id)} />)
-          : <><Text className="text-lg font-bold">{sheet}</Text><Text className="text-slate-500">Demo setting. Connect your backend here.</Text></>}
+
+      <Sheet visible={sheet !== ''} close={() => setSheet('')}>
+        {sheet === 'login' ? (
+          <>
+            <Text className="text-xl font-bold text-[#18183B]">Log In to SSE Connect</Text>
+            <TextInput
+              value={loginEmail}
+              onChangeText={setLoginEmail}
+              placeholder="Email or phone"
+              placeholderTextColor="#94a3b8"
+              autoCapitalize="none"
+              className="border border-slate-200 rounded-xl p-3 text-slate-800"
+            />
+            <TextInput
+              value={loginPassword}
+              onChangeText={setLoginPassword}
+              placeholder="Password"
+              placeholderTextColor="#94a3b8"
+              secureTextEntry
+              className="border border-slate-200 rounded-xl p-3 text-slate-800"
+            />
+            <Primary
+              title="Log In"
+              onPress={() => {
+                setSheet('');
+                setScreen('home');
+              }}
+            />
+          </>
+        ) : sheet === 'new' ? (
+          <>
+            <Text className="text-lg font-bold text-[#18183B]">Start a New Chat</Text>
+            <ScrollView className="max-h-72">
+              {Object.values(CONTACTS).map((p) => (
+                <Row
+                  key={p.id}
+                  left={
+                    <Avatar
+                      initials={p.initials}
+                      colors={p.colors}
+                      isGroup={p.isGroup}
+                      size={38}
+                      showOnline={!p.isGroup && p.online}
+                    />
+                  }
+                  title={p.name}
+                  sub={p.about}
+                  onPress={() => openChat(p.id)}
+                />
+              ))}
+            </ScrollView>
+          </>
+        ) : sheet === 'Notifications' ? (
+          <>
+            <Text className="text-lg font-bold text-[#18183B]">Notifications</Text>
+            <Row
+              title="Message notifications"
+              sub="Show alerts for new messages"
+              right={
+                <Switch
+                  value={prefs.notifications}
+                  onValueChange={() => togglePref('notifications')}
+                  trackColor={{ false: '#CBD5E1', true: '#A5B4FC' }}
+                  thumbColor={prefs.notifications ? '#5B4BFF' : '#F8FAFC'}
+                />
+              }
+            />
+            <Row
+              title="Call ringtone"
+              sub="Play sound for incoming calls"
+              right={
+                <Switch
+                  value={prefs.callRingtone}
+                  onValueChange={() => togglePref('callRingtone')}
+                  trackColor={{ false: '#CBD5E1', true: '#A5B4FC' }}
+                  thumbColor={prefs.callRingtone ? '#5B4BFF' : '#F8FAFC'}
+                />
+              }
+            />
+          </>
+        ) : sheet === 'Privacy' ? (
+          <>
+            <Text className="text-lg font-bold text-[#18183B]">Privacy</Text>
+            <Row
+              title="Read receipts"
+              sub="Let contacts see when you've read messages"
+              right={
+                <Switch
+                  value={prefs.readReceipts}
+                  onValueChange={() => togglePref('readReceipts')}
+                  trackColor={{ false: '#CBD5E1', true: '#A5B4FC' }}
+                  thumbColor={prefs.readReceipts ? '#5B4BFF' : '#F8FAFC'}
+                />
+              }
+            />
+            <Row
+              title="Last seen & online"
+              sub="Share your active status"
+              right={
+                <Switch
+                  value={prefs.lastSeen}
+                  onValueChange={() => togglePref('lastSeen')}
+                  trackColor={{ false: '#CBD5E1', true: '#A5B4FC' }}
+                  thumbColor={prefs.lastSeen ? '#5B4BFF' : '#F8FAFC'}
+                />
+              }
+            />
+          </>
+        ) : sheet === 'Data & Storage' ? (
+          <>
+            <Text className="text-lg font-bold text-[#18183B]">Data & Storage</Text>
+            <Row
+              title="Auto-download media"
+              sub="Download photos over Wi-Fi automatically"
+              right={
+                <Switch
+                  value={prefs.autoDownloadMedia}
+                  onValueChange={() => togglePref('autoDownloadMedia')}
+                  trackColor={{ false: '#CBD5E1', true: '#A5B4FC' }}
+                  thumbColor={prefs.autoDownloadMedia ? '#5B4BFF' : '#F8FAFC'}
+                />
+              }
+            />
+            <Row
+              title="Local media cache"
+              sub={cacheSizeMb > 0 ? `${cacheSizeMb.toFixed(1)} MB used` : 'Cache cleared (0.0 MB)'}
+            />
+            <Primary
+              title={cacheSizeMb > 0 ? 'Clear Media Cache' : 'Cache Cleared'}
+              onPress={() => setCacheSizeMb(0)}
+            />
+          </>
+        ) : sheet === 'Help & Support' ? (
+          <>
+            <Text className="text-lg font-bold text-[#18183B]">Help & Support</Text>
+            <Text className="text-slate-600 leading-5">
+              SSE Connect v1.0.0 · Package: sse.world.connect
+            </Text>
+            <Text className="text-slate-500 text-sm leading-5">
+              Need help with your account or want to report a bug? Reach out through the SSE World support portal.
+            </Text>
+            <Primary title="Got It" onPress={() => setSheet('')} />
+          </>
+        ) : null}
       </Sheet>
-      <Modal visible={!!story || !!photo} onRequestClose={() => { setStory(null); setPhoto(''); }}>
-        <Pressable className="flex-1 bg-black justify-center" onPress={() => { setStory(null); setPhoto(''); }}>
-          {(photo || story) && <Image source={{ uri: photo || story.img }} className="w-full h-3/4" resizeMode="contain" />}
-          {story && <Text className="text-white text-center p-4">{story.name}: {story.caption}</Text>}
+
+      <Modal
+        visible={story !== null || photo !== null}
+        animationType="fade"
+        onRequestClose={() => {
+          setStory(null);
+          setPhoto(null);
+        }}
+      >
+        <Pressable
+          className="flex-1 bg-black justify-center"
+          onPress={() => {
+            setStory(null);
+            setPhoto(null);
+          }}
+        >
+          {(photo ?? story?.img) && (
+            <Image
+              source={photo ?? (story?.img as ImageSourcePropType)}
+              className="w-full h-3/4"
+              resizeMode="contain"
+            />
+          )}
+          {story && (
+            <Text className="text-white text-center text-base font-medium px-6 py-4">
+              {story.name}: {story.caption}
+            </Text>
+          )}
         </Pressable>
       </Modal>
     </SafeAreaView>
@@ -253,5 +1250,9 @@ function Main() {
 }
 
 export default function App() {
-  return <SafeAreaProvider><Main /></SafeAreaProvider>;
+  return (
+    <SafeAreaProvider>
+      <Main />
+    </SafeAreaProvider>
+  );
 }
