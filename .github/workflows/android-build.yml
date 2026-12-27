@@ -64,14 +64,22 @@ jobs:
       - name: Generate native Android project (Expo Prebuild)
         run: npx expo prebuild --platform android --clean --non-interactive
 
+      - name: Pin Kotlin 1.9.25 for Compose Compiler 1.5.15
+        run: |
+          if grep -q '^android.kotlinVersion=' android/gradle.properties; then
+            sed -i 's/^android.kotlinVersion=.*/android.kotlinVersion=1.9.25/' android/gradle.properties
+          else
+            echo "android.kotlinVersion=1.9.25" >> android/gradle.properties
+          fi
+
       - name: Build Android APK
         working-directory: android
         run: |
           chmod +x gradlew
           if [ "${{ inputs.build_type }}" = "debug" ]; then
-            ./gradlew assembleDebug --no-daemon
+            ./gradlew assembleDebug -Pandroid.kotlinVersion=1.9.25 --no-daemon
           else
-            ./gradlew assembleRelease --no-daemon
+            ./gradlew assembleRelease -Pandroid.kotlinVersion=1.9.25 --no-daemon
           fi
 
       - name: Sign release APK (optional, if keystore secrets are configured)
