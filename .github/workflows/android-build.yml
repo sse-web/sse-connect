@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   workflow_dispatch:
     inputs:
       build_type:
@@ -13,6 +13,9 @@ on:
         options:
           - release
           - debug
+
+permissions:
+  contents: read
 
 jobs:
   build-android:
@@ -56,7 +59,7 @@ jobs:
         run: npm run typecheck
 
       - name: Generate native Android project (Expo Prebuild)
-        run: npx expo prebuild --platform android --non-interactive
+        run: npx expo prebuild --platform android --clean --non-interactive
 
       - name: Build Android APK
         working-directory: android
@@ -69,16 +72,21 @@ jobs:
           fi
 
       - name: Sign release APK (optional, if keystore secrets are configured)
-        if: ${{ inputs.build_type != 'debug' && secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        if: ${{ inputs.build_type != 'debug' }}
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "$KEYSTORE_B64" | base64 --decode > /tmp/release.keystore
-          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "No keystore secrets configured; keeping default signed APK."
+            exit 0
+          fi
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS_DIR=$(ls -d "$SDK_DIR"/build-tools/* | sort -V | tail -n 1)
           APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+          echo "$KEYSTORE_B64" | base64 --decode > /tmp/release.keystore
           "$BUILD_TOOLS_DIR/apksigner" sign \
             --ks /tmp/release.keystore \
             --ks-pass "pass:$KEYSTORE_PASS" \
