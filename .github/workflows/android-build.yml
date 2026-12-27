@@ -55,6 +55,9 @@ jobs:
             npm install
           fi
 
+      - name: Verify expo-asset is resolvable
+        run: node -e "require.resolve('expo-asset/tools/hashAssetFiles')"
+
       - name: TypeScript check
         run: npm run typecheck
 
