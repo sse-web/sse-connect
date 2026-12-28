@@ -15,11 +15,13 @@
       "package": "sse.world.connect",
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
-        "backgroundColor": "#5B4BFF"
+        "backgroundColor": "#5B4BFF",
+        "foregroundImage": "./assets/adaptive-icon.png"
       }
     },
     "web": {
       "bundler": "metro"
-    }
+    },
+    "icon": "./assets/icon.png"
   }
 }

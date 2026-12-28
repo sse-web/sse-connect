@@ -19,7 +19,7 @@ npm run typecheck
 
 ## Android GitHub Actions Builder
 
-`.github/workflows/android-build.yml` builds an installable Android APK on pushes to `main` or manual dispatch (release only) and uploads it as a workflow artifact.
+`.github/workflows/android-build.yml` builds an installable Android APK when a `v*` release is published, or by manual dispatch, (release only) and uploads it as a workflow artifact.
 
 To sign release APKs with your own keystore, add these repository secrets:
 - `ANDROID_KEYSTORE_BASE64`
