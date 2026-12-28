@@ -21,6 +21,9 @@ jobs:
   build-android:
     name: Build SSE Connect Android APK
     runs-on: ubuntu-latest
+    env:
+      EXPO_PUBLIC_CLIENT_ID: ${{ vars.EXPO_PUBLIC_CLIENT_ID }}
+      EXPO_PUBLIC_SOCKET_URL: ${{ vars.EXPO_PUBLIC_SOCKET_URL }}
 
     steps:
       - name: Checkout repository

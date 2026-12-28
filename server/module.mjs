@@ -98,4 +98,8 @@ export function register(nsp, { env = process.env } = {}) {
       await calls.insertOne({ owner: me, peer, video: !!video, duration: String(duration).slice(0, 10), at: Date.now() });
     });
   });
+
+  return {
+    stats: () => ({ onlineUsers: new Set([...nsp.sockets.values()].map((s) => s.data.user.id)).size }),
+  };
 }
