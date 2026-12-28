@@ -1,6 +1,7 @@
 import './global.css';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   BackHandler,
   FlatList,
   Image,
@@ -1032,6 +1033,18 @@ function Main() {
     <SafeAreaView
       style={{ flex: 1, backgroundColor: screen === 'call' ? '#1E222B' : '#FFFFFF' }}
     >
+      <Modal visible={api.signingIn} transparent animationType="fade" onRequestClose={api.logout}>
+        <View className="flex-1 items-center justify-center bg-black/50 px-10">
+          <View className="self-stretch items-center gap-3 rounded-3xl bg-white p-7">
+            <ActivityIndicator size="large" color="#5B4BFF" />
+            <Text className="text-lg font-bold text-[#18183B]">Signing you in…</Text>
+            <Text className="text-center text-slate-500">The first sign-in can take a minute while the server wakes up.</Text>
+            <Pressable onPress={api.logout} className="px-6 py-2">
+              <Text className="font-semibold text-[#5B4BFF]">Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
       <StatusBar style={screen === 'call' ? 'light' : 'dark'} />
       {body}
 

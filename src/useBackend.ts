@@ -23,6 +23,7 @@ export const toContact = (u: any): Contact => {
 
 export function useBackend() {
   const [me, setMe] = useState<any>(null);
+  const [signingIn, setSigningIn] = useState(false);
   const [contacts, setContacts] = useState<Record<string, Contact>>({});
   const [chats, setChats] = useState<ChatThread[]>([]);
   const [callLogs, setCallLogs] = useState<CallLog[]>([]);
@@ -55,6 +56,7 @@ export function useBackend() {
 
   const sync = async () => {
     const d = await call('sync');
+    setSigningIn(false);
     if (!d) return;
     const people = Object.fromEntries(d.users.map((u: any) => [u._id, toContact(u)]));
     setContacts(people);
@@ -92,9 +94,16 @@ export function useBackend() {
         const u = await (await fetch(`${ISSUER}/userinfo`, { headers: { Authorization: `Bearer ${token.current?.accessToken}` } })).json();
         myId.current = String(u.sub);
         sync();
-      } catch { Alert.alert('SSE Connect', 'Could not load your account.'); }
+      } catch { setSigningIn(false); Alert.alert('SSE Connect', 'Could not load your account.'); }
     });
-    s.on('connect_error', (e) => { if (e.message === 'UNAUTHORIZED_SOCKET') logout(); });
+    s.on('connect_error', (e) => {
+      if (e.message === 'UNAUTHORIZED_SOCKET') logout();
+      else if (!s.active) {
+        // the server refused and socket.io will not retry by itself
+        setSigningIn(false);
+        Alert.alert('SSE Connect', 'The server is unavailable. Try again shortly.');
+      }
+    });
     s.on('message:new', (m) => {
       const peer = m.from === myId.current ? m.to : m.from;
       const viewing = active.current === peer;
@@ -121,11 +130,11 @@ export function useBackend() {
     socket.current?.disconnect();
     token.current = null; active.current = '';
     await Secure.deleteItemAsync('token');
-    setMe(null); setContacts({}); setChats([]); setCallLogs([]);
+    setSigningIn(false); setMe(null); setContacts({}); setChats([]); setCallLogs([]);
   };
 
   useEffect(() => {
-    Secure.getItemAsync('token').then((v) => { if (v) { token.current = new Auth.TokenResponse(JSON.parse(v)); connect(); } });
+    Secure.getItemAsync('token').then((v) => { if (v) { setSigningIn(true); token.current = new Auth.TokenResponse(JSON.parse(v)); connect(); } });
     return () => { socket.current?.disconnect(); };
   }, []);
 
@@ -133,7 +142,7 @@ export function useBackend() {
     if (response?.type !== 'success' || !request) return;
     Auth.exchangeCodeAsync({ clientId: CLIENT_ID, redirectUri: REDIRECT, code: response.params.code, extraParams: { code_verifier: request.codeVerifier! } }, discovery)
       .then(async (t) => { token.current = t; await Secure.setItemAsync('token', JSON.stringify(t.getRequestConfig())); connect(); })
-      .catch(() => Alert.alert('SSE Connect', 'Login failed. Try again.'));
+      .catch(() => { setSigningIn(false); Alert.alert('SSE Connect', 'Login failed. Try again.'); });
   }, [response]);
 
   const send = async (to: string, extra: Partial<Message>) => {
@@ -147,7 +156,18 @@ export function useBackend() {
   return {
     me, contacts, chats, setChats, callLogs, open, send, logout,
     close: () => { active.current = ''; },
-    login: () => { if (request) prompt(); },
+    signingIn,
+    login: async () => {
+      if (!request || signingIn) return;
+      setSigningIn(true);
+      try {
+        const r = await prompt();
+        if (r.type !== 'success') setSigningIn(false);
+        if (r.type === 'error') Alert.alert('SSE Connect', r.error?.message || 'Login failed.');
+      } catch {
+        setSigningIn(false);
+      }
+    },
     saveProfile: (about: string, prefs: SettingsPrefs) => call('profile:save', { about, prefs }),
     logCall: async (peer: string, video: boolean, duration: string) => { await call('call:log', { peer, video, duration }); sync(); },
     defaults: INITIAL_SETTINGS,
