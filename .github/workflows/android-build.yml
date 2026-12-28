@@ -4,15 +4,6 @@ on:
   push:
     branches: [main, master]
   workflow_dispatch:
-    inputs:
-      build_type:
-        description: 'Android build variant'
-        required: true
-        default: 'release'
-        type: choice
-        options:
-          - release
-          - debug
 
 permissions:
   contents: read
@@ -99,19 +90,18 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          if [ "${{ inputs.build_type }}" = "debug" ]; then
-            ./gradlew assembleDebug -Pandroid.kotlinVersion=1.9.25 --no-daemon
-          else
-            ./gradlew assembleRelease -Pandroid.kotlinVersion=1.9.25 --no-daemon
-          fi
+          # Release only: a debug APK has no JavaScript inside and needs Metro
+          ./gradlew assembleRelease -Pandroid.kotlinVersion=1.9.25 --no-daemon
+
+      - name: Check the app code is inside the APK
+        run: unzip -l android/app/build/outputs/apk/release/app-release.apk | grep assets/index.android.bundle
 
       - name: Sign release APK (optional, if keystore secrets are configured)
-        if: ${{ inputs.build_type != 'debug' }}
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_B64" ]; then
             echo "No keystore secrets configured; keeping default signed APK."
@@ -132,6 +122,6 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: sse-connect-${{ inputs.build_type || 'release' }}-apk
-          path: android/app/build/outputs/apk/**/*.apk
+          name: sse-connect-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           retention-days: 14
