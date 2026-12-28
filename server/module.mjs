@@ -10,6 +10,8 @@ export function register(nsp, { env = process.env } = {}) {
   const db = client.db(env.MONGODB_DB || "sse_connect");
   const users = db.collection("users"), messages = db.collection("messages"), calls = db.collection("calls");
   messages.createIndex({ pair: 1, _id: -1 }).catch(console.error);
+  const stories = db.collection("stories");
+  stories.createIndex({ createdAt: 1 }, { expireAfterSeconds: 86_400 }).catch(console.error);
   const pairOf = (a, b) => JSON.stringify([a, b].sort());
 
   nsp.use(async (socket, next) => {
@@ -21,7 +23,7 @@ export function register(nsp, { env = process.env } = {}) {
       const c = res.ok && (await res.json());
       if (!c?.sub) return next(new Error("UNAUTHORIZED_SOCKET"));
       const me = String(c.sub);
-      await users.updateOne({ _id: me }, { $set: { name: c.name || "User" }, $setOnInsert: { about: "Available" } }, { upsert: true });
+      await users.updateOne({ _id: me }, { $set: { name: c.name || "User", picture: c.picture || null }, $setOnInsert: { about: "Available" } }, { upsert: true });
       socket.data.user = { id: me };
       next();
     } catch (e) {
@@ -49,9 +51,39 @@ export function register(nsp, { env = process.env } = {}) {
       return to;
     };
 
+    // calls: the server only passes messages; audio and video go between phones
+    on("call", async ({ to, data }) => {
+      await known(to);
+      if (!nsp.adapter.rooms.has(`user:${to}`)) {
+        if (data?.type === "invite") throw new Error("They are not online right now");
+        return;
+      }
+      nsp.to(`user:${to}`).emit("call", { from: me, data });
+    });
+    on("call:ice", async () => {
+      const servers = [{ urls: "stun:stun.l.google.com:19302" }];
+      if (env.TURN_URL) servers.push({ urls: env.TURN_URL.split(","), username: env.TURN_USERNAME, credential: env.TURN_CREDENTIAL });
+      return servers;
+    });
+
+    on("story:post", async ({ image }) => {
+      if (typeof image !== "string" || !image.startsWith("data:image/") || image.length > 700_000) throw new Error("Invalid photo");
+      await stories.insertOne({ author: me, image, createdAt: new Date() });
+      nsp.emit("story:changed");
+    });
+    on("story:list", async () => stories
+      .find({ createdAt: { $gt: new Date(Date.now() - 86_400_000) } }, { projection: { author: 1 } })
+      .sort({ _id: -1 }).limit(100).toArray());
+    on("story:get", async ({ id }) =>
+      (await stories.findOne({ _id: new ObjectId(String(id)), createdAt: { $gt: new Date(Date.now() - 86_400_000) } }))?.image || null);
+    on("story:delete", async ({ id }) => {
+      await stories.deleteOne({ _id: new ObjectId(String(id)), author: me });
+      nsp.emit("story:changed");
+    });
+
     on("sync", async () => ({
       me: await users.findOne({ _id: me }),
-      users: await users.find({ _id: { $ne: me } }, { projection: { name: 1, about: 1 } }).limit(500).toArray(),
+      users: await users.find({ _id: { $ne: me } }, { projection: { name: 1, about: 1, picture: 1 } }).limit(500).toArray(),
       chats: await messages.aggregate([
         { $match: { $or: [{ from: me }, { to: me }] } },
         { $addFields: { hasImage: { $gt: ["$image", null] } } },
@@ -86,11 +118,16 @@ export function register(nsp, { env = process.env } = {}) {
       nsp.to(`user:${to}`).to(`user:${me}`).emit("message:new", msg);
     });
 
-    on("profile:save", async ({ about, prefs }) => {
+    on("profile:get", async ({ peer }) => (await users.findOne({ _id: await known(peer) }))?.banner || null);
+
+    on("profile:save", async ({ about, prefs, banner, accept }) => {
+      // name and photo are not accepted here: they come from SSE Accounts
       const set = {};
+      if (accept === true) set.acceptedAt = new Date();
+      if (typeof banner === "string" && banner.startsWith("data:image/") && banner.length <= 300_000) set.banner = banner;
       if (typeof about === "string") set.about = about.slice(0, 200);
       if (prefs) set.prefs = Object.fromEntries(Object.entries(prefs).slice(0, 10).map(([k, v]) => [k.replace(/[^a-zA-Z]/g, ""), !!v]));
-      await users.updateOne({ _id: me }, { $set: set });
+      if (Object.keys(set).length) await users.updateOne({ _id: me }, { $set: set });
     });
 
     on("call:log", async ({ peer, video, duration }) => {

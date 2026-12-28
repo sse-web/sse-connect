@@ -2,6 +2,7 @@ import './global.css';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   BackHandler,
   FlatList,
   Image,
@@ -28,6 +29,9 @@ import {
   EMOJIS,
   INITIAL_SETTINGS,
 } from './src/data';
+import { useCalls, CallScreen } from './src/calls';
+import { Stories } from './src/Stories';
+import { Onboarding } from './src/Onboarding';
 import { useBackend, toContact } from './src/useBackend';
 import type {
   CallLog,
@@ -119,6 +123,7 @@ const Btn = ({ icon: Ico, onPress, label, color = '#334155', size = 20, cls = 'w
 );
 
 interface AvatarProps {
+  uri?: string;
   initials: string;
   colors: GradientPair;
   isGroup?: boolean;
@@ -128,6 +133,7 @@ interface AvatarProps {
 }
 
 const Avatar = ({
+  uri,
   initials,
   colors,
   isGroup = false,
@@ -148,7 +154,9 @@ const Avatar = ({
           justifyContent: 'center',
         }}
       >
-        {isGroup ? (
+        {uri ? (
+          <Image source={{ uri }} style={{ width: size, height: size, borderRadius: size / 2 }} />
+        ) : isGroup ? (
           <I.Users size={size * 0.42} color="#FFFFFF" />
         ) : (
           <Text style={{ fontSize: Math.max(13, Math.round(size * 0.34)) }} className="text-white font-bold">
@@ -257,9 +265,10 @@ const Sheet = ({ visible, close, children }: SheetProps) => {
 
 function Main() {
   const api = useBackend();
+  const calls = useCalls(api);
   const CONTACTS = api.contacts;
   const self = toContact(api.me);
-  const PROFILE_DEFAULTS = { name: self.name, initials: self.initials, colors: self.colors, about: self.about };
+  const PROFILE_DEFAULTS = { name: self.name, initials: self.initials, colors: self.colors, photo: self.photo, about: self.about };
   const STORIES: Story[] = []; // stories have no backend yet
   const SHARED_FILES: SharedFile[] = [];
   const SHARED_LINKS: SharedLink[] = [];
@@ -351,7 +360,7 @@ function Main() {
       setAbout(api.me.about ?? '');
       setPrefs({ ...api.defaults, ...api.me.prefs });
     }
-  }, [api.me?._id]);
+  }, [api.me?._id, api.me?.about]);
 
   useEffect(() => {
     if (screen === 'home') api.close();
@@ -363,6 +372,12 @@ function Main() {
     const t = setTimeout(() => api.saveProfile(about, prefs), 800);
     return () => clearTimeout(t);
   }, [about, prefs]);
+
+  const [peerBanner, setPeerBanner] = useState<string | null>(null);
+  useEffect(() => {
+    setPeerBanner(null);
+    if (screen === 'profile' && id) api.getBanner(id).then(setPeerBanner);
+  }, [screen, id]);
 
   const navigateWithBack = (target: ScreenName) => {
     setPrevScreen(screen);
@@ -379,15 +394,14 @@ function Main() {
   };
 
   const sendMessage = (extra: Omit<Message, 'id' | 'from' | 'time'>) => {
+    if (!api.online) return Alert.alert('SSE Connect', 'You are offline. Send it when you reconnect.');
     setText('');
     setTray('');
     api.send(id, extra);
   };
 
   const startCall = (nextId: string, video: boolean) => {
-    setId(nextId);
-    setCall({ sec: 0, video, mute: false, speaker: false });
-    navigateWithBack('call');
+    calls.start(nextId, video);
   };
 
   const endCall = () => {
@@ -418,28 +432,7 @@ function Main() {
           </Pressable>
         )}
       </View>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: 20, gap: 14, paddingBottom: 10 }}
-      >
-        {STORIES.map((st) => (
-          <Pressable key={st.id} onPress={() => setStory(st)} className="items-center gap-1.5">
-            <View className="rounded-full border-2 border-[#7D6BFF] p-0.5">
-              <Avatar
-                initials={st.initials}
-                colors={st.colors}
-                size={52}
-                showAddBadge={st.isMine}
-                showOnline={!st.isMine && Boolean(st.online)}
-              />
-            </View>
-            <Text numberOfLines={1} className="text-[11px] font-medium text-slate-600 max-w-[64px]">
-              {st.name}
-            </Text>
-          </Pressable>
-        ))}
-      </ScrollView>
+      <Stories api={api} />
     </View>
   );
 
@@ -461,9 +454,6 @@ function Main() {
           </View>
           <View className="gap-2 pb-2">
             <Primary title="Get Started" onPress={api.login} />
-            <Pressable className="py-3.5 items-center active:opacity-70" onPress={() => setSheet('login')}>
-              <Text className="text-[#4F40E8] font-semibold text-[15px]">Log In</Text>
-            </Pressable>
           </View>
         </View>
       </View>
@@ -509,7 +499,7 @@ function Main() {
                   left={
                     <Avatar
                       initials={contact.initials}
-                      colors={contact.colors}
+                      colors={contact.colors} uri={contact.photo}
                       isGroup={contact.isGroup}
                       showOnline={!contact.isGroup && contact.online}
                     />
@@ -559,7 +549,7 @@ function Main() {
                   left={
                     <Avatar
                       initials={contact.initials}
-                      colors={contact.colors}
+                      colors={contact.colors} uri={contact.photo}
                       isGroup={contact.isGroup}
                       showOnline={!contact.isGroup && contact.online}
                     />
@@ -604,7 +594,7 @@ function Main() {
               left={
                 <Avatar
                   initials={PROFILE_DEFAULTS.initials}
-                  colors={PROFILE_DEFAULTS.colors}
+                  colors={PROFILE_DEFAULTS.colors} uri={PROFILE_DEFAULTS.photo}
                   showOnline
                 />
               }
@@ -687,7 +677,7 @@ function Main() {
           >
             <Avatar
               initials={c.initials}
-              colors={c.colors}
+              colors={c.colors} uri={c.photo}
               isGroup={c.isGroup}
               size={40}
               showOnline={!c.isGroup && c.online}
@@ -844,7 +834,7 @@ function Main() {
         )}
         <View className="flex-1 items-center justify-center gap-3">
           <View className="rounded-full border-4 border-white/20 p-1">
-            <Avatar initials={c.initials} colors={c.colors} isGroup={c.isGroup} size={124} />
+            <Avatar initials={c.initials} colors={c.colors} uri={c.photo} isGroup={c.isGroup} size={124} />
           </View>
           <Text className="text-2xl font-bold text-white mt-2">{c.name}</Text>
           <Text className="text-white/75 text-base font-medium">{formatDuration(call.sec)}</Text>
@@ -947,7 +937,18 @@ function Main() {
     body = (
       <ScrollView className="flex-1 bg-white">
         <View className="relative">
-          <Image source={BANNER} className="w-full h-44" resizeMode="cover" />
+          <View>
+            <Image
+              source={(isViewingSelfProfile ? api.me?.banner : peerBanner) ? { uri: isViewingSelfProfile ? api.me.banner : peerBanner! } : BANNER}
+              className="w-full h-44"
+              resizeMode="cover"
+            />
+            {isViewingSelfProfile && (
+              <Pressable accessibilityLabel="Change banner" onPress={api.pickBanner} className="absolute right-3 top-3 rounded-full bg-black/50 p-2.5">
+                <I.Camera size={18} color="#FFFFFF" />
+              </Pressable>
+            )}
+          </View>
           <View className="absolute top-3 left-3 right-3 flex-row justify-between">
             <Btn
               icon={I.ArrowLeft}
@@ -974,6 +975,7 @@ function Main() {
             <Avatar
               initials={isViewingSelfProfile ? PROFILE_DEFAULTS.initials : c.initials}
               colors={isViewingSelfProfile ? PROFILE_DEFAULTS.colors : c.colors}
+              uri={isViewingSelfProfile ? PROFILE_DEFAULTS.photo : c.photo}
               isGroup={!isViewingSelfProfile && c.isGroup}
               size={96}
             />
@@ -1033,6 +1035,9 @@ function Main() {
     <SafeAreaView
       style={{ flex: 1, backgroundColor: screen === 'call' ? '#1E222B' : '#FFFFFF' }}
     >
+      {api.me && !api.online && <Text className="bg-amber-100 py-1 text-center text-xs text-amber-900">Offline. Showing saved chats.</Text>}
+      <Onboarding api={api} />
+      <CallScreen calls={calls} api={api} />
       <Modal visible={api.signingIn} transparent animationType="fade" onRequestClose={api.logout}>
         <View className="flex-1 items-center justify-center bg-black/50 px-10">
           <View className="self-stretch items-center gap-3 rounded-3xl bg-white p-7">
@@ -1086,7 +1091,7 @@ function Main() {
                   left={
                     <Avatar
                       initials={p.initials}
-                      colors={p.colors}
+                      colors={p.colors} uri={p.photo}
                       isGroup={p.isGroup}
                       size={38}
                       showOnline={!p.isGroup && p.online}

@@ -3,6 +3,7 @@ import { Alert } from 'react-native';
 import * as Auth from 'expo-auth-session';
 import * as Web from 'expo-web-browser';
 import * as Secure from 'expo-secure-store';
+import * as FileSystem from 'expo-file-system';
 import * as Picker from 'expo-image-picker';
 import { io, Socket } from 'socket.io-client';
 import { CLIENT_ID, ISSUER, REDIRECT, SOCKET_URL } from './config';
@@ -10,6 +11,7 @@ import { INITIAL_SETTINGS } from './data';
 import type { CallLog, ChatThread, Contact, Message, SettingsPrefs } from './types';
 
 Web.maybeCompleteAuthSession();
+const CACHE = `${FileSystem.documentDirectory}cache.json`; // offline copy
 const discovery = { authorizationEndpoint: `${ISSUER}/authorize`, tokenEndpoint: `${ISSUER}/token` };
 const COLORS = [['#8B5CF6', '#EC4899'], ['#3B82F6', '#6366F1'], ['#10B981', '#0EA5E9'], ['#F59E0B', '#EF4444']] as const;
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -17,7 +19,7 @@ export const toContact = (u: any): Contact => {
   const name: string = u?.name || 'User';
   return {
     id: u?._id || '', name, shortName: name.split(' ')[0], initials: name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase(),
-    colors: COLORS[(name.charCodeAt(0) || 0) % 4], status: 'SSE user', online: false, about: u?.about || '',
+    photo: u?.picture as string | undefined, colors: COLORS[(name.charCodeAt(0) || 0) % 4], status: 'SSE user', online: false, about: u?.about || '',
   };
 };
 
@@ -31,6 +33,9 @@ export function useBackend() {
   const token = useRef<Auth.TokenResponse | null>(null);
   const active = useRef('');
   const myId = useRef('');
+  const [online, setOnline] = useState(false);
+  const listeners = useRef(new Set<(event: string, data: any) => void>());
+  const stale = useRef(false); // token refresh failed for network reasons
   const [request, response, prompt] = Auth.useAuthRequest(
     { clientId: CLIENT_ID, redirectUri: REDIRECT, scopes: ['openid', 'profile', 'email', 'offline_access'] }, discovery);
 
@@ -42,30 +47,37 @@ export function useBackend() {
     id: peer, preview: m.image || m.hasImage ? '📷 Photo' : m.text, time: clock(m.at), unread, messages: [toMessage(m)],
   });
 
-  const call = async (event: string, body: object = {}) => {
+  const call = async (event: string, body: object = {}, quiet = false) => {
     try {
       if (!socket.current?.connected) throw new Error('Not connected. Try again in a moment.');
       const r = await socket.current.timeout(15000).emitWithAck(event, body);
       if (!r.ok) throw new Error(r.error);
       return r.data;
     } catch (e: any) {
-      Alert.alert('SSE Connect', e.message);
+      if (!quiet) Alert.alert('SSE Connect', e.message);
       return null;
     }
   };
 
   const sync = async () => {
-    const d = await call('sync');
+    const d = await call('sync', {}, true);
     setSigningIn(false);
     if (!d) return;
+    myId.current = d.me._id;
     const people = Object.fromEntries(d.users.map((u: any) => [u._id, toContact(u)]));
     setContacts(people);
     setMe(d.me);
-    setChats(d.chats
+    setChats((old) => d.chats
       .map((c: any) => ({ peer: c.last.from === myId.current ? c.last.to : c.last.from, ...c }))
       .filter((c: any) => people[c.peer])
       .sort((a: any, b: any) => b.last.at - a.last.at)
-      .map((c: any) => thread(c.peer, c.last, c.unread)));
+      .map((c: any) => {
+        // keep saved history so it is still there offline
+        const next = thread(c.peer, c.last, c.unread);
+        const saved = old.find((x) => x.id === c.peer)?.messages ?? [];
+        next.messages = saved.some((m) => m.id === c.last._id) ? saved : [...saved, ...next.messages];
+        return next;
+      }));
     setCallLogs(d.calls.filter((l: any) => people[l.peer]).map((l: any) => ({
       id: l._id, contactId: l.peer, direction: 'Outgoing', video: l.video, duration: l.duration,
       time: new Date(l.at).toLocaleDateString() + ', ' + clock(l.at),
@@ -83,25 +95,24 @@ export function useBackend() {
             token.current = await token.current.refreshAsync({ clientId: CLIENT_ID }, discovery);
             await Secure.setItemAsync('token', JSON.stringify(token.current.getRequestConfig()));
           }
-        } catch {}
+          stale.current = false;
+        } catch (e) {
+          stale.current = !(e instanceof Auth.TokenError);
+        }
         cb({ accessToken: token.current?.accessToken });
       },
     });
     socket.current = s;
-    s.on('connect', async () => {
-      // the ID must be known before messages are mapped
-      try {
-        const u = await (await fetch(`${ISSUER}/userinfo`, { headers: { Authorization: `Bearer ${token.current?.accessToken}` } })).json();
-        myId.current = String(u.sub);
-        sync();
-      } catch { setSigningIn(false); Alert.alert('SSE Connect', 'Could not load your account.'); }
-    });
+    s.onAny((event, data) => listeners.current.forEach((fn) => fn(event, data)));
+    s.on('connect', () => { setOnline(true); sync(); });
+    s.on('disconnect', () => setOnline(false));
     s.on('connect_error', (e) => {
-      if (e.message === 'UNAUTHORIZED_SOCKET') logout();
-      else if (!s.active) {
-        // the server refused and socket.io will not retry by itself
+      setOnline(false);
+      if (e.message === 'UNAUTHORIZED_SOCKET' && !stale.current) return logout();
+      if (!s.active) {
+        // the server refused, so socket.io will not retry by itself
         setSigningIn(false);
-        Alert.alert('SSE Connect', 'The server is unavailable. Try again shortly.');
+        setTimeout(() => { if (socket.current === s) s.connect(); }, 10000);
       }
     });
     s.on('message:new', (m) => {
@@ -114,13 +125,13 @@ export function useBackend() {
         next.messages = [...(old?.messages || []), toMessage(m)];
         return [next, ...list.filter((x) => x.id !== peer)];
       });
-      if (viewing && m.from !== myId.current) call('read', { peer });
+      if (viewing && m.from !== myId.current) call('read', { peer }, true);
     });
   };
 
   const open = async (peer: string) => {
     active.current = peer;
-    const h = await call('history', { peer });
+    const h = await call('history', { peer }, true);
     if (h) setChats((list) => list.some((x) => x.id === peer)
       ? list.map((x) => (x.id === peer ? { ...x, unread: 0, messages: h.map(toMessage) } : x))
       : list);
@@ -130,13 +141,35 @@ export function useBackend() {
     socket.current?.disconnect();
     token.current = null; active.current = '';
     await Secure.deleteItemAsync('token');
-    setSigningIn(false); setMe(null); setContacts({}); setChats([]); setCallLogs([]);
+    await FileSystem.deleteAsync(CACHE, { idempotent: true });
+    setOnline(false); setSigningIn(false); setMe(null); setContacts({}); setChats([]); setCallLogs([]);
   };
 
   useEffect(() => {
-    Secure.getItemAsync('token').then((v) => { if (v) { setSigningIn(true); token.current = new Auth.TokenResponse(JSON.parse(v)); connect(); } });
+    (async () => {
+      const v = await Secure.getItemAsync('token');
+      if (!v) return;
+      token.current = new Auth.TokenResponse(JSON.parse(v));
+      try {
+        // open straight into the saved chats, with or without a network
+        const c = JSON.parse(await FileSystem.readAsStringAsync(CACHE));
+        myId.current = c.me._id;
+        setContacts(c.contacts); setChats(c.chats); setCallLogs(c.callLogs); setMe(c.me);
+      } catch {
+        setSigningIn(true);
+      }
+      connect();
+    })();
     return () => { socket.current?.disconnect(); };
   }, []);
+
+  useEffect(() => {
+    if (!me) return;
+    const t = setTimeout(() => {
+      FileSystem.writeAsStringAsync(CACHE, JSON.stringify({ me, contacts, chats, callLogs })).catch(() => {});
+    }, 500);
+    return () => clearTimeout(t);
+  }, [me, contacts, chats, callLogs]);
 
   useEffect(() => {
     if (response?.type !== 'success' || !request) return;
@@ -168,7 +201,22 @@ export function useBackend() {
         setSigningIn(false);
       }
     },
-    saveProfile: (about: string, prefs: SettingsPrefs) => call('profile:save', { about, prefs }),
+    saveProfile: (about: string, prefs: SettingsPrefs) => call('profile:save', { about, prefs }, true),
+    online,
+    request: call,
+    listen: (fn: (event: string, data: any) => void) => {
+      listeners.current.add(fn);
+      return () => { listeners.current.delete(fn); };
+    },
+    acceptPolicy: async (about: string) => { if ((await call('profile:save', { about, accept: true })) !== null) await sync(); },
+    pickBanner: async () => {
+      const r = await Picker.launchImageLibraryAsync({ base64: true, quality: 0.2, allowsEditing: true, aspect: [3, 1] });
+      if (r.canceled) return;
+      const banner = `data:image/jpeg;base64,${r.assets[0].base64}`;
+      if (banner.length > 300_000) return Alert.alert('SSE Connect', 'That picture is too large.');
+      if ((await call('profile:save', { banner })) !== null) await sync();
+    },
+    getBanner: (peer: string) => call('profile:get', { peer }, true),
     logCall: async (peer: string, video: boolean, duration: string) => { await call('call:log', { peer, video, duration }); sync(); },
     defaults: INITIAL_SETTINGS,
   };

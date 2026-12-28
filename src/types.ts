@@ -26,6 +26,7 @@ export interface Contact {
   status: string;
   online: boolean;
   about: string;
+  photo?: string;
   isGroup?: boolean;
   bubbleTheme?: 'brand' | 'mint';
 }
