@@ -1,6 +1,6 @@
 # Phases
 1. Stories, voice and video calls (built, needs device testing)
-2. Friend requests, blocking, story privacy
+2. Friend requests, blocking, story privacy (built, needs device testing)
 3. Voice messages and files
 4. Group chats and group calls
 5. Push notifications, including incoming calls when the app is closed

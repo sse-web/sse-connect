@@ -11,7 +11,7 @@ export function Stories({ api }: { api: ReturnType<typeof useBackend> }) {
   const load = () => api.request('story:list', {}, true).then((d: Story[] | null) => d && setList(d));
 
   useEffect(() => { if (api.online) load(); }, [api.online]);
-  useEffect(() => api.listen((event) => { if (event === 'story:changed') load(); }), []);
+  useEffect(() => api.listen((event) => { if (event === 'story:changed' || event === 'friend:changed') load(); }), []);
 
   const add = async () => {
     const r = await Picker.launchImageLibraryAsync({ base64: true, quality: 0.2 });

@@ -12,6 +12,8 @@ export function register(nsp, { env = process.env } = {}) {
   messages.createIndex({ pair: 1, _id: -1 }).catch(console.error);
   const stories = db.collection("stories");
   stories.createIndex({ createdAt: 1 }, { expireAfterSeconds: 86_400 }).catch(console.error);
+  const friends = db.collection("friends");
+  friends.createIndex({ users: 1 }).catch(console.error);
   const pairOf = (a, b) => JSON.stringify([a, b].sort());
 
   nsp.use(async (socket, next) => {
@@ -47,7 +49,7 @@ export function register(nsp, { env = process.env } = {}) {
         }
       });
     const known = async (to) => {
-      if (typeof to !== "string" || to === me || !(await users.findOne({ _id: to }))) throw new Error("Unknown user");
+      if (typeof to !== "string" || to === me || !(await friends.findOne({ _id: pairOf(me, to), status: "accepted" }))) throw new Error("You are not friends");
       return to;
     };
 
@@ -72,18 +74,66 @@ export function register(nsp, { env = process.env } = {}) {
       nsp.emit("story:changed");
     });
     on("story:list", async () => stories
-      .find({ createdAt: { $gt: new Date(Date.now() - 86_400_000) } }, { projection: { author: 1 } })
+      .find({ author: { $in: [me, ...(await friendIds())] }, createdAt: { $gt: new Date(Date.now() - 86_400_000) } }, { projection: { author: 1 } })
       .sort({ _id: -1 }).limit(100).toArray());
     on("story:get", async ({ id }) =>
-      (await stories.findOne({ _id: new ObjectId(String(id)), createdAt: { $gt: new Date(Date.now() - 86_400_000) } }))?.image || null);
+      (await stories.findOne({ _id: new ObjectId(String(id)), author: { $in: [me, ...(await friendIds())] }, createdAt: { $gt: new Date(Date.now() - 86_400_000) } }))?.image || null);
     on("story:delete", async ({ id }) => {
       await stories.deleteOne({ _id: new ObjectId(String(id)), author: me });
       nsp.emit("story:changed");
     });
 
+    const person = { projection: { name: 1, picture: 1, about: 1 } };
+    const friendIds = async () => (await friends.find({ users: me, status: "accepted" }).toArray()).map((f) => f.users.find((u) => u !== me));
+    const changed = (other) => nsp.to(`user:${me}`).to(`user:${other}`).emit("friend:changed");
+
+    on("friend:list", async () => {
+      const rows = await friends.find({ users: me }).toArray();
+      const pick = async (test) => users.find({ _id: { $in: rows.filter(test).map((f) => f.users.find((u) => u !== me)) } }, person).toArray();
+      return {
+        friends: await pick((f) => f.status === "accepted"),
+        incoming: await pick((f) => f.status === "pending" && f.by !== me),
+        outgoing: await pick((f) => f.status === "pending" && f.by === me),
+        blocked: await pick((f) => f.status === "blocked" && f.by === me),
+      };
+    });
+    on("friend:search", async ({ q }) => {
+      const text = String(q || "").trim().slice(0, 50);
+      if (text.length < 2) return [];
+      const linked = (await friends.find({ users: me }).toArray()).flatMap((f) => f.users);
+      const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return users.find({ _id: { $nin: [me, ...linked] }, name: { $regex: escaped, $options: "i" } }, person).limit(10).toArray();
+    });
+    on("friend:request", async ({ to }) => {
+      if (to === me || !(await users.findOne({ _id: String(to) }))) throw new Error("Unknown user");
+      await friends.updateOne({ _id: pairOf(me, to) }, { $setOnInsert: { users: [me, to], status: "pending", by: me } }, { upsert: true });
+      changed(to);
+    });
+    on("friend:accept", async ({ to }) => {
+      await friends.updateOne({ _id: pairOf(me, String(to)), status: "pending", by: { $ne: me } }, { $set: { status: "accepted" } });
+      changed(to);
+    });
+    on("friend:remove", async ({ to }) => {
+      await friends.deleteOne({ _id: pairOf(me, String(to)), status: { $ne: "blocked" } });
+      changed(to);
+    });
+    on("friend:block", async ({ to }) => {
+      if (to === me || !(await users.findOne({ _id: String(to) }))) throw new Error("Unknown user");
+      // an existing block by the other person stays theirs
+      const id = pairOf(me, to);
+      if ((await friends.findOne({ _id: id }))?.status !== "blocked") {
+        await friends.updateOne({ _id: id }, { $set: { users: [me, to], status: "blocked", by: me } }, { upsert: true });
+      }
+      changed(to);
+    });
+    on("friend:unblock", async ({ to }) => {
+      await friends.deleteOne({ _id: pairOf(me, String(to)), status: "blocked", by: me });
+      changed(to);
+    });
+
     on("sync", async () => ({
       me: await users.findOne({ _id: me }),
-      users: await users.find({ _id: { $ne: me } }, { projection: { name: 1, about: 1, picture: 1 } }).limit(500).toArray(),
+      users: await users.find({ _id: { $in: await friendIds() } }, { projection: { name: 1, about: 1, picture: 1 } }).limit(500).toArray(),
       chats: await messages.aggregate([
         { $match: { $or: [{ from: me }, { to: me }] } },
         { $addFields: { hasImage: { $gt: ["$image", null] } } },

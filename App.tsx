@@ -31,6 +31,7 @@ import {
 } from './src/data';
 import { useCalls, CallScreen } from './src/calls';
 import { Stories } from './src/Stories';
+import { Friends } from './src/Friends';
 import { Onboarding } from './src/Onboarding';
 import { useBackend, toContact } from './src/useBackend';
 import type {
@@ -569,25 +570,7 @@ function Main() {
             }}
           />
         ) : tab === 'people' ? (
-          <FlatList
-            data={Object.values(CONTACTS)}
-            keyExtractor={(item) => item.id}
-            renderItem={({ item }) => (
-              <Row
-                left={
-                  <Avatar
-                    initials={item.initials}
-                    colors={item.colors}
-                    isGroup={item.isGroup}
-                    showOnline={!item.isGroup && item.online}
-                  />
-                }
-                title={item.name}
-                sub={item.about}
-                onPress={() => openChat(item.id)}
-              />
-            )}
-          />
+          <Friends api={api} onChat={(friendId) => openChat(friendId)} />
         ) : (
           <ScrollView className="flex-1">
             <Row

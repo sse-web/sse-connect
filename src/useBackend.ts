@@ -115,6 +115,7 @@ export function useBackend() {
         setTimeout(() => { if (socket.current === s) s.connect(); }, 10000);
       }
     });
+    s.on('friend:changed', () => sync());
     s.on('message:new', (m) => {
       const peer = m.from === myId.current ? m.to : m.from;
       const viewing = active.current === peer;
