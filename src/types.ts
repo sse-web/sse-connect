@@ -13,6 +13,7 @@ export type SheetMode =
   | 'Notifications'
   | 'Privacy'
   | 'Data & Storage'
+  | 'Updates'
   | 'Help & Support';
 
 export type MessageType = 'text' | 'image' | 'voice' | 'file';
@@ -83,6 +84,7 @@ export interface SettingsPrefs {
   readReceipts: boolean;
   lastSeen: boolean;
   autoDownloadMedia: boolean;
+  autoUpdate: boolean;
 }
 
 export interface CallState {

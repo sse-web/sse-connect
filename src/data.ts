@@ -253,6 +253,7 @@ export const INITIAL_SETTINGS: SettingsPrefs = {
   readReceipts: true,
   lastSeen: true,
   autoDownloadMedia: true,
+  autoUpdate: true,
 };
 
 export const PROFILE_DEFAULTS = {

@@ -391,7 +391,7 @@ export function useBackend() {
     });
   };
 
-  const updateOptimisticStatus = (to: string, clientId: string, status: 'sent' | 'failed', serverId?: string) => {
+  const updateOptimisticStatus = (to: string, clientId: string, status: 'sending' | 'sent' | 'failed', serverId?: string) => {
     setChats((list) =>
       list.map((x) => {
         if (x.id !== to) return x;

@@ -32,6 +32,16 @@ import { Friends } from './src/Friends';
 import { CALLS_ENABLED } from './src/config';
 import { Onboarding } from './src/Onboarding';
 import { sendTestNotification } from './src/push';
+import {
+  cancelDownload,
+  checkForUpdate,
+  downloadUpdate,
+  fmtBytes,
+  installUpdate,
+  setAutoUpdateEnabled,
+  startUpdates,
+  useUpdate,
+} from './src/updates';
 import { useBackend, toContact } from './src/useBackend';
 import type {
   CallState,
@@ -463,6 +473,7 @@ function Main() {
   const [about, setAbout] = useState<string>('');
   const [editing, setEditing] = useState<boolean>(false);
   const [prefs, setPrefs] = useState<SettingsPrefs>(INITIAL_SETTINGS);
+  const update = useUpdate();
   const [cacheSizeMb, setCacheSizeMb] = useState<number>(42.6);
   const [loginEmail, setLoginEmail] = useState<string>('');
   const [loginPassword, setLoginPassword] = useState<string>('');
@@ -591,6 +602,12 @@ function Main() {
   useEffect(() => {
     if (screen === 'home') api.close();
   }, [screen]);
+
+  useEffect(() => startUpdates(), []);
+
+  useEffect(() => {
+    setAutoUpdateEnabled(prefs.autoUpdate);
+  }, [prefs.autoUpdate]);
 
   // Open the relevant chat when the user taps a notification
   useEffect(() => {
@@ -736,6 +753,35 @@ function Main() {
 
         {tab === 'chats' ? (
           <View className="flex-1">
+            {(update.status === 'available' || update.status === 'downloading' || update.status === 'ready') && update.latest && (
+              <Pressable
+                onPress={() => setSheet('Updates')}
+                className="mx-5 mb-3 flex-row items-center justify-between rounded-2xl bg-indigo-50 border border-indigo-100 px-4 py-2.5"
+              >
+                <View className="flex-row items-center gap-2.5 flex-1 pr-2">
+                  <I.Download size={16} color="#5B4BFF" />
+                  <View className="flex-1">
+                    <Text className="text-xs font-bold text-[#18183B]" numberOfLines={1}>
+                      {update.status === 'ready'
+                        ? `Update v${update.latest.version} ready to install`
+                        : update.status === 'downloading'
+                          ? `Updating to v${update.latest.version}...`
+                          : `SSE Connect v${update.latest.version} available`}
+                    </Text>
+                    <Text className="text-[11px] text-slate-500" numberOfLines={1}>
+                      {update.status === 'ready'
+                        ? 'Tap to install in place (keeps your chats)'
+                        : update.patch
+                          ? `Small patch · ${fmtBytes(update.patch.size)} instead of ${fmtBytes(update.latest.apk.size)}`
+                          : `Full APK · ${fmtBytes(update.latest.apk.size)}`}
+                    </Text>
+                  </View>
+                </View>
+                <Text className="text-xs font-bold text-[#5B4BFF]">
+                  {update.status === 'ready' ? 'Install' : update.status === 'downloading' ? 'View' : 'Update'}
+                </Text>
+              </Pressable>
+            )}
             <View className="mx-5 mb-3 flex-row items-center rounded-full bg-slate-100 px-4">
               <I.Search size={16} color="#94a3b8" />
               <TextInput
@@ -894,6 +940,19 @@ function Main() {
               sub={pushStatusLabel}
               right={<I.ChevronRight size={18} color="#94a3b8" />}
               onPress={() => setSheet('Notifications')}
+            />
+            <Row
+              left={<I.Download size={19} color="#5B4BFF" />}
+              title="App updates"
+              sub={
+                update.status === 'ready' && update.latest
+                  ? `v${update.latest.version} ready to install`
+                  : update.status === 'available' && update.latest
+                    ? `v${update.latest.version} available${update.patch ? ` (${fmtBytes(update.patch.size)} patch)` : ''}`
+                    : `Installed v${update.installed?.versionName ?? '1.1.1'}`
+              }
+              right={<I.ChevronRight size={18} color="#94a3b8" />}
+              onPress={() => setSheet('Updates')}
             />
             <Row
               left={<I.LogOut size={19} color="#EF4444" />}
@@ -1125,6 +1184,7 @@ function Main() {
       ['Notifications', I.Bell, '#5B4BFF', 'bg-indigo-50'],
       ['Privacy', I.Lock, '#10B981', 'bg-emerald-50'],
       ['Data & Storage', I.Layers, '#0EA5E9', 'bg-sky-50'],
+      ['Updates', I.Download, '#6366F1', 'bg-indigo-50'],
       ['Help & Support', I.HelpCircle, '#F59E0B', 'bg-amber-50'],
     ];
 
@@ -1421,6 +1481,97 @@ function Main() {
               title={cacheSizeMb > 0 ? 'Clear Media Cache' : 'Cache Cleared'}
               onPress={() => setCacheSizeMb(0)}
             />
+          </>
+        ) : sheet === 'Updates' ? (
+          <>
+            <Text className="text-lg font-bold text-[#18183B]">App Updates</Text>
+            <View className="rounded-2xl bg-slate-50 border border-slate-100 p-3.5 gap-1">
+              <Text className="text-xs font-semibold text-slate-500">
+                Installed: v{update.installed?.versionName ?? '1.1.1'}
+                {update.latest ? `  ·  Latest: v${update.latest.version}` : ''}
+              </Text>
+              <Text className="text-sm font-semibold text-[#18183B]">
+                {!update.available
+                  ? 'In-app patch updates work on installed Android APK builds.'
+                  : update.status === 'checking'
+                    ? 'Checking for updates...'
+                    : update.status === 'uptodate'
+                      ? 'You are on the latest version.'
+                      : update.status === 'available' && update.latest
+                        ? update.patch
+                          ? `Patch available: ${fmtBytes(update.patch.size)} (saves ${fmtBytes(
+                              Math.max(0, update.latest.apk.size - update.patch.size)
+                            )} vs full APK)`
+                          : `Full update available: ${fmtBytes(update.latest.apk.size)}`
+                        : update.status === 'downloading'
+                          ? update.stage === 'patch'
+                            ? 'Applying patch & verifying checksum...'
+                            : update.stage === 'check'
+                              ? 'Verifying installed APK...'
+                              : update.total > 0
+                                ? `Downloading ${fmtBytes(update.done)} / ${fmtBytes(update.total)}`
+                                : 'Downloading update...'
+                          : update.status === 'ready'
+                            ? update.usedPatch
+                              ? `Patched & verified (${fmtBytes(update.downloaded)} downloaded). Ready to install.`
+                              : 'Downloaded & verified. Ready to install.'
+                            : update.status === 'installing'
+                              ? 'Handing update to Android installer...'
+                              : update.status === 'error'
+                                ? update.message || 'Update check failed.'
+                                : 'Tap below to check for new versions and patches.'}
+              </Text>
+              {update.status === 'downloading' && update.total > 0 && (
+                <View className="h-2 w-full rounded-full bg-slate-200 overflow-hidden mt-1.5">
+                  <View
+                    className="h-full rounded-full bg-[#5B4BFF]"
+                    style={{ width: `${Math.min(100, Math.round((update.done / update.total) * 100))}%` }}
+                  />
+                </View>
+              )}
+              {update.needsPermission && (
+                <Text className="text-xs text-amber-600 mt-1">
+                  Enable "Allow from this source" in Android settings, then return and tap Install.
+                </Text>
+              )}
+              {update.status === 'available' && !update.patch && update.patchNote === 'mismatch' && (
+                <Text className="text-xs text-slate-500 mt-1">
+                  Installed build differs from the published patch base, so the full APK will be used.
+                </Text>
+              )}
+              {update.latest?.notes ? (
+                <Text className="text-xs text-slate-600 mt-1.5 leading-4" numberOfLines={5}>
+                  {update.latest.notes}
+                </Text>
+              ) : null}
+            </View>
+            <Row
+              title="Auto-download on Wi-Fi"
+              sub="Download small patches automatically on unmetered networks"
+              right={
+                <Switch
+                  value={prefs.autoUpdate}
+                  onValueChange={() => togglePref('autoUpdate')}
+                  trackColor={{ false: '#CBD5E1', true: '#A5B4FC' }}
+                  thumbColor={prefs.autoUpdate ? '#5B4BFF' : '#F8FAFC'}
+                />
+              }
+            />
+            {update.status === 'downloading' ? (
+              <Primary title="Cancel Download" onPress={cancelDownload} />
+            ) : update.status === 'ready' ? (
+              <Primary title="Install Update" onPress={installUpdate} />
+            ) : update.status === 'available' ? (
+              <Primary
+                title={update.patch ? `Download Patch (${fmtBytes(update.patch.size)})` : 'Download Update'}
+                onPress={() => void downloadUpdate()}
+              />
+            ) : (
+              <Primary
+                title={update.status === 'checking' ? 'Checking...' : 'Check for Updates'}
+                onPress={() => void checkForUpdate({ manual: true })}
+              />
+            )}
           </>
         ) : sheet === 'Help & Support' ? (
           <>
