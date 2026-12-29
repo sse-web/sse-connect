@@ -2,14 +2,15 @@
   "expo": {
     "name": "SSE Connect",
     "slug": "sse-connect-rn",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "scheme": "sse.world.connect",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "ios": {
       "bundleIdentifier": "sse.world.connect",
-      "supportsTablet": false
+      "supportsTablet": false,
+      "buildNumber": "2"
     },
     "android": {
       "package": "sse.world.connect",
@@ -17,7 +18,8 @@
       "adaptiveIcon": {
         "backgroundColor": "#5B4BFF",
         "foregroundImage": "./assets/adaptive-icon.png"
-      }
+      },
+      "versionCode": 2
     },
     "web": {
       "bundler": "metro"

@@ -1172,7 +1172,7 @@ function Main() {
           <>
             <Text className="text-lg font-bold text-[#18183B]">Help & Support</Text>
             <Text className="text-slate-600 leading-5">
-              SSE Connect v1.0.0 · Package: sse.world.connect
+              SSE Connect v1.1.0 · Package: sse.world.connect
             </Text>
             <Text className="text-slate-500 text-sm leading-5">
               Need help with your account or want to report a bug? Reach out through the SSE World support portal.
