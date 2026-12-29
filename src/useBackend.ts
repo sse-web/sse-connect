@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, AppState } from 'react-native';
+import { getPushToken } from './push';
 import * as Auth from 'expo-auth-session';
 import * as Web from 'expo-web-browser';
 import * as Secure from 'expo-secure-store';
@@ -34,6 +35,7 @@ export function useBackend() {
   const token = useRef<Auth.TokenResponse | null>(null);
   const active = useRef('');
   const myId = useRef('');
+  const pushToken = useRef<string | null>(null);
   const [online, setOnline] = useState(false);
   const listeners = useRef(new Set<(event: string, data: any) => void>());
   const stale = useRef(false); // token refresh failed for network reasons
@@ -109,12 +111,18 @@ export function useBackend() {
         } catch (e) {
           stale.current = !(e instanceof Auth.TokenError);
         }
-        cb({ accessToken: token.current?.accessToken });
+        cb({ accessToken: token.current?.accessToken, active: AppState.currentState === 'active' });
       },
     });
     socket.current = s;
     s.onAny((event, data) => listeners.current.forEach((fn) => fn(event, data)));
-    s.on('connect', () => { setOnline(true); sync(); });
+    s.on('connect', async () => {
+      setOnline(true);
+      sync();
+      s.emit('presence', AppState.currentState === 'active');
+      pushToken.current = await getPushToken();
+      if (pushToken.current) call('push:register', { token: pushToken.current }, true);
+    });
     s.on('disconnect', () => setOnline(false));
     s.on('connect_error', (e) => {
       setOnline(false);
@@ -149,6 +157,7 @@ export function useBackend() {
   };
 
   const logout = async () => {
+    if (pushToken.current) await call('push:unregister', { token: pushToken.current }, true);
     socket.current?.disconnect();
     token.current = null; active.current = '';
     await Secure.deleteItemAsync('token');
@@ -188,6 +197,11 @@ export function useBackend() {
       .then(async (t) => { token.current = t; await Secure.setItemAsync('token', JSON.stringify(t.getRequestConfig())); connect(); })
       .catch(() => { setSigningIn(false); Alert.alert('SSE Connect', 'Login failed. Try again.'); });
   }, [response]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => { socket.current?.emit('presence', state === 'active'); });
+    return () => sub.remove();
+  }, []);
 
   const send = async (to: string, extra: Partial<Message>) => {
     if (extra.type === 'image') {

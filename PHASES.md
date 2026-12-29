@@ -3,5 +3,5 @@
 2. Friend requests, blocking, story privacy (built, needs device testing)
 3. Voice messages and files (built, needs device testing)
 4. Group chats (built, needs device testing); group calls not built
-5. Push notifications, including incoming calls when the app is closed
+5. Push notifications for messages and calls (built, needs device testing)
 6. Call and screen recording with consent notice, auto-save when a call ends

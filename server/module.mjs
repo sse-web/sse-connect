@@ -1,3 +1,4 @@
+import { createSign } from "node:crypto";
 import { MongoClient, ObjectId } from "mongodb";
 
 export const id = "chatly";
@@ -15,6 +16,51 @@ export function register(nsp, { env = process.env } = {}) {
   const friends = db.collection("friends");
   friends.createIndex({ users: 1 }).catch(console.error);
   const groups = db.collection("groups");
+  const pending = new Map(); // calls waiting for a closed app, by callee
+  let account = null, access = null;
+  try {
+    const raw = env.FCM_SERVICE_ACCOUNT?.trim();
+    if (raw) account = JSON.parse(raw.startsWith("{") ? raw : Buffer.from(raw, "base64").toString());
+  } catch {
+    console.error("[connect] FCM_SERVICE_ACCOUNT is not valid JSON");
+  }
+
+  async function fcmToken() {
+    if (access && access.expires > Date.now()) return access.token;
+    const now = Math.floor(Date.now() / 1000);
+    const part = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+    const unsigned = `${part({ alg: "RS256", typ: "JWT" })}.${part({ iss: account.client_email, scope: "https://www.googleapis.com/auth/firebase.messaging", aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 })}`;
+    const signature = createSign("RSA-SHA256").update(unsigned).sign(account.private_key, "base64url");
+    const res = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsigned}.${signature}` }),
+    });
+    if (!res.ok) throw new Error(`FCM sign-in failed: ${res.status}`);
+    access = { token: (await res.json()).access_token, expires: Date.now() + 3_000_000 };
+    return access.token;
+  }
+
+  const isWatching = async (user) => (await nsp.in(`user:${user}`).fetchSockets()).some((s) => s.data.active !== false);
+
+  // Notifies people who do not have the app on screen
+  async function notify(ids, title, body, channel) {
+    if (!account) return false;
+    let sent = false;
+    for (const user of ids) {
+      if (await isWatching(user)) continue;
+      for (const token of (await users.findOne({ _id: user }))?.pushTokens || []) {
+        const res = await fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${await fcmToken()}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ message: { token, notification: { title, body }, android: { priority: "high", ttl: channel === "calls" ? "45s" : "86400s", notification: { channel_id: channel } } } }),
+        });
+        if (res.ok) sent = true;
+        else if (res.status === 404) await users.updateOne({ _id: user }, { $pull: { pushTokens: token } });
+        else console.warn("[connect] push failed", res.status);
+      }
+    }
+    return sent;
+  }
   const pairOf = (a, b) => JSON.stringify([a, b].sort());
 
   nsp.use(async (socket, next) => {
@@ -38,6 +84,10 @@ export function register(nsp, { env = process.env } = {}) {
   nsp.on("connection", (socket) => {
     const me = socket.data.user.id;
     socket.join(`user:${me}`);
+    socket.data.active = socket.handshake.auth?.active !== false;
+    socket.on("presence", (active) => { socket.data.active = active === true; });
+    const waiting = pending.get(me);
+    if (waiting && waiting.until > Date.now()) socket.emit("call", { from: waiting.from, data: waiting.data });
 
     const on = (event, fn) =>
       socket.on(event, async (p, ack) => {
@@ -57,11 +107,29 @@ export function register(nsp, { env = process.env } = {}) {
     // calls: the server only passes messages; audio and video go between phones
     on("call", async ({ to, data }) => {
       await known(to);
-      if (!nsp.adapter.rooms.has(`user:${to}`)) {
-        if (data?.type === "invite") throw new Error("They are not online right now");
-        return;
+      const online = nsp.adapter.rooms.has(`user:${to}`);
+      if (data?.type === "invite") {
+        const invite = { from: me, data, until: Date.now() + 45_000 };
+        pending.set(to, invite);
+        const name = (await users.findOne({ _id: me }))?.name || "SSE Connect";
+        const pushed = await notify([to], name, `Incoming ${data.video ? "video" : "voice"} call. Tap to answer.`, "calls").catch(() => false);
+        if (!online && !pushed) {
+          pending.delete(to);
+          throw new Error("They are not online right now");
+        }
+      } else if (data?.type === "end" || data?.type === "accept") {
+        for (const user of [to, me]) if ([me, to].includes(pending.get(user)?.from)) pending.delete(user);
       }
       nsp.to(`user:${to}`).emit("call", { from: me, data });
+    });
+
+    on("push:register", async ({ token }) => {
+      if (typeof token !== "string" || token.length > 500) return;
+      await users.updateMany({ pushTokens: token }, { $pull: { pushTokens: token } });
+      await users.updateOne({ _id: me }, { $push: { pushTokens: { $each: [token], $slice: -5 } } });
+    });
+    on("push:unregister", async ({ token }) => {
+      await users.updateOne({ _id: me }, { $pull: { pushTokens: String(token) } });
     });
     on("call:ice", async () => {
       const servers = [{ urls: "stun:stun.l.google.com:19302" }];
@@ -167,7 +235,7 @@ export function register(nsp, { env = process.env } = {}) {
       const mine = await groups.find({ members: me }).toArray();
       return {
       groups: mine,
-      me: await users.findOne({ _id: me }),
+      me: await users.findOne({ _id: me }, { projection: { pushTokens: 0 } }),
       users: await users.find({ _id: { $in: await friendIds() } }, { projection: { name: 1, about: 1, picture: 1 } }).limit(500).toArray(),
       chats: await messages.aggregate([
         { $match: { $or: [{ to: me }, { from: me, to: { $not: /^g:/ } }, { to: { $in: mine.map((g) => g._id) } }] } },
@@ -208,6 +276,8 @@ export function register(nsp, { env = process.env } = {}) {
       else throw new Error("Empty or too large");
       await messages.insertOne(blob ? { ...msg, blob } : msg);
       nsp.to(rooms).emit("message:new", msg);
+      const others = rooms.map((r) => r.slice(5)).filter((u) => u !== me);
+      notify(others, sender?.name || "SSE Connect", "Sent you a message", "messages").catch((e) => console.warn("[connect] push failed", e.message));
     });
 
     on("profile:get", async ({ peer }) => (await users.findOne({ _id: await known(peer) }))?.banner || null);
