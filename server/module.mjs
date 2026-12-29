@@ -1,4 +1,3 @@
-import { createSign } from "node:crypto";
 import { MongoClient, ObjectId } from "mongodb";
 
 export const id = "chatly";
@@ -17,46 +16,28 @@ export function register(nsp, { env = process.env } = {}) {
   friends.createIndex({ users: 1 }).catch(console.error);
   const groups = db.collection("groups");
   const pending = new Map(); // calls waiting for a closed app, by callee
-  let account = null, access = null;
-  try {
-    const raw = env.FCM_SERVICE_ACCOUNT?.trim();
-    if (raw) account = JSON.parse(raw.startsWith("{") ? raw : Buffer.from(raw, "base64").toString());
-  } catch {
-    console.error("[connect] FCM_SERVICE_ACCOUNT is not valid JSON");
-  }
-
-  async function fcmToken() {
-    if (access && access.expires > Date.now()) return access.token;
-    const now = Math.floor(Date.now() / 1000);
-    const part = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
-    const unsigned = `${part({ alg: "RS256", typ: "JWT" })}.${part({ iss: account.client_email, scope: "https://www.googleapis.com/auth/firebase.messaging", aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 })}`;
-    const signature = createSign("RSA-SHA256").update(unsigned).sign(account.private_key, "base64url");
-    const res = await fetch("https://oauth2.googleapis.com/token", {
-      method: "POST",
-      body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsigned}.${signature}` }),
-    });
-    if (!res.ok) throw new Error(`FCM sign-in failed: ${res.status}`);
-    access = { token: (await res.json()).access_token, expires: Date.now() + 3_000_000 };
-    return access.token;
-  }
-
   const isWatching = async (user) => (await nsp.in(`user:${user}`).fetchSockets()).some((s) => s.data.active !== false);
 
-  // Notifies people who do not have the app on screen
+  // Notifies people who do not have the app on screen, through Expo's push service
   async function notify(ids, title, body, channel) {
-    if (!account) return false;
     let sent = false;
     for (const user of ids) {
       if (await isWatching(user)) continue;
-      for (const token of (await users.findOne({ _id: user }))?.pushTokens || []) {
-        const res = await fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`, {
+      const tokens = (await users.findOne({ _id: user }))?.pushTokens || [];
+      for (const token of tokens.filter((t) => /^Expo(nent)?PushToken\[/.test(t))) {
+        const res = await fetch("https://exp.host/--/api/v2/push/send", {
           method: "POST",
-          headers: { Authorization: `Bearer ${await fcmToken()}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ message: { token, notification: { title, body }, android: { priority: "high", ttl: channel === "calls" ? "45s" : "86400s", notification: { channel_id: channel } } } }),
+          headers: {
+            "Content-Type": "application/json",
+            ...(env.EXPO_ACCESS_TOKEN && { Authorization: `Bearer ${env.EXPO_ACCESS_TOKEN}` }),
+          },
+          body: JSON.stringify({ to: token, title, body, channelId: channel, sound: "default", priority: "high", ttl: channel === "calls" ? 45 : 86400 }),
+          signal: AbortSignal.timeout(10_000),
         });
-        if (res.ok) sent = true;
-        else if (res.status === 404) await users.updateOne({ _id: user }, { $pull: { pushTokens: token } });
-        else console.warn("[connect] push failed", res.status);
+        const ticket = (await res.json().catch(() => ({}))).data;
+        if (ticket?.status === "ok") sent = true;
+        else if (ticket?.details?.error === "DeviceNotRegistered") await users.updateOne({ _id: user }, { $pull: { pushTokens: token } });
+        else console.warn("[connect] push failed", res.status, ticket?.message);
       }
     }
     return sent;
