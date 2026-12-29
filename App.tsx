@@ -461,7 +461,7 @@ function Main() {
       </View>
     );
   } else if (screen === 'home') {
-    const tabItems: readonly [HomeTab, string, LucideIcon][] = [
+    const tabItems: readonly (readonly [HomeTab, string, LucideIcon])[] = [
       ['chats', 'Chats', I.MessageCircle],
       ...(CALLS_ENABLED ? [['calls', 'Calls', I.Phone] as const] : []),
       ['people', 'People', I.Users],
