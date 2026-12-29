@@ -17,14 +17,21 @@ export function register(nsp, { env = process.env } = {}) {
   friends.createIndex({ users: 1 }).catch(console.error);
   const groups = db.collection("groups");
   const pending = new Map(); // calls waiting for a closed app, by callee
-  const isWatching = async (user) => (await nsp.in(`user:${user}`).fetchSockets()).some((s) => s.data.active !== false);
 
-  // Notifies people who do not have the app on screen, through Expo's push service
-  async function notify(ids, title, body, channel) {
+  // Only skip push when the recipient is actively viewing that exact chat (or active for calls)
+  const isWatching = async (user, peer = null) => {
+    const sockets = await nsp.in(`user:${user}`).fetchSockets();
+    return sockets.some((s) => s.data.active !== false && (peer === null || s.data.viewing === peer));
+  };
+
+  // Notifies people who are not actively viewing this chat, through Expo's push service
+  async function notify(ids, title, body, channel, { peer = null } = {}) {
     let sent = false;
     for (const user of ids) {
-      if (await isWatching(user)) continue;
-      const tokens = (await users.findOne({ _id: user }))?.pushTokens || [];
+      if (await isWatching(user, channel === "messages" ? peer : null)) continue;
+      const doc = await users.findOne({ _id: user }, { projection: { pushTokens: 1, prefs: 1 } });
+      if (channel === "messages" && doc?.prefs?.notifications === false) continue;
+      const tokens = doc?.pushTokens || [];
       for (const token of tokens.filter((t) => /^Expo(nent)?PushToken\[/.test(t))) {
         const res = await fetch("https://exp.host/--/api/v2/push/send", {
           method: "POST",
@@ -32,7 +39,17 @@ export function register(nsp, { env = process.env } = {}) {
             "Content-Type": "application/json",
             ...(env.EXPO_ACCESS_TOKEN && { Authorization: `Bearer ${env.EXPO_ACCESS_TOKEN}` }),
           },
-          body: JSON.stringify({ to: token, title, body, channelId: channel, sound: "default", priority: "high", ttl: channel === "calls" ? 45 : 86400 }),
+          body: JSON.stringify({
+            to: token,
+            title,
+            body,
+            channelId: channel,
+            sound: "default",
+            priority: "high",
+            badge: 1,
+            data: peer ? { peer } : {},
+            ttl: channel === "calls" ? 45 : 86400,
+          }),
           signal: AbortSignal.timeout(10_000),
         });
         const ticket = (await res.json().catch(() => ({}))).data;
@@ -67,7 +84,9 @@ export function register(nsp, { env = process.env } = {}) {
     const me = socket.data.user.id;
     socket.join(`user:${me}`);
     socket.data.active = socket.handshake.auth?.active !== false;
+    socket.data.viewing = "";
     socket.on("presence", (active) => { socket.data.active = active === true; });
+    socket.on("viewing", (peer) => { socket.data.viewing = typeof peer === "string" ? peer : ""; });
     const waiting = pending.get(me);
     if (waiting && waiting.until > Date.now()) socket.emit("call", { from: waiting.from, data: waiting.data });
 
@@ -95,7 +114,7 @@ export function register(nsp, { env = process.env } = {}) {
         const invite = { from: me, data, until: Date.now() + 45_000 };
         pending.set(to, invite);
         const name = (await users.findOne({ _id: me }))?.name || "SSE Connect";
-        const pushed = await notify([to], name, `Incoming ${data.video ? "video" : "voice"} call. Tap to answer.`, "calls").catch(() => false);
+        const pushed = await notify([to], name, `Incoming ${data.video ? "video" : "voice"} call. Tap to answer.`, "calls", { peer: me }).catch(() => false);
         if (!online && !pushed) {
           pending.delete(to);
           throw new Error("They are not online right now");
@@ -184,7 +203,6 @@ export function register(nsp, { env = process.env } = {}) {
     });
     on("friend:block", async ({ to }) => {
       if (to === me || !(await users.findOne({ _id: String(to) }))) throw new Error("Unknown user");
-      // an existing block by the other person stays theirs
       const id = pairOf(me, to);
       if ((await friends.findOne({ _id: id }))?.status !== "blocked") {
         await friends.updateOne({ _id: id }, { $set: { users: [me, to], status: "blocked", by: me } }, { upsert: true });
@@ -230,22 +248,22 @@ export function register(nsp, { env = process.env } = {}) {
     on("sync", async () => {
       const mine = await groups.find({ members: me }).toArray();
       return {
-      groups: mine,
-      me: await users.findOne({ _id: me }, { projection: { pushTokens: 0 } }),
-      users: await users.find({ _id: { $in: await friendIds() } }, { projection: { name: 1, about: 1, picture: 1 } }).limit(500).toArray(),
-      chats: await messages.aggregate([
-        { $match: { $or: [{ to: me }, { from: me, to: { $not: /^g:/ } }, { to: { $in: mine.map((g) => g._id) } }] } },
-        { $addFields: { hasImage: { $gt: ["$image", null] } } },
-        { $project: { image: 0, blob: 0 } },
-        { $sort: { _id: -1 } },
-        { $group: {
-          _id: "$pair",
-          last: { $first: "$$ROOT" },
-          unread: { $sum: { $cond: [{ $and: [{ $eq: ["$to", me] }, { $eq: ["$read", false] }] }, 1, 0] } },
-        } },
-      ], { allowDiskUse: true }).toArray(),
-      calls: await calls.find({ owner: me }).sort({ _id: -1 }).limit(50).toArray(),
-    };
+        groups: mine,
+        me: await users.findOne({ _id: me }, { projection: { pushTokens: 0 } }),
+        users: await users.find({ _id: { $in: await friendIds() } }, { projection: { name: 1, about: 1, picture: 1 } }).limit(500).toArray(),
+        chats: await messages.aggregate([
+          { $match: { $or: [{ to: me }, { from: me, to: { $not: /^g:/ } }, { to: { $in: mine.map((g) => g._id) } }] } },
+          { $addFields: { hasImage: { $gt: ["$image", null] } } },
+          { $project: { image: 0, blob: 0 } },
+          { $sort: { _id: -1 } },
+          { $group: {
+            _id: "$pair",
+            last: { $first: "$$ROOT" },
+            unread: { $sum: { $cond: [{ $and: [{ $eq: ["$to", me] }, { $eq: ["$read", false] }] }, 1, 0] } },
+          } },
+        ], { allowDiskUse: true }).toArray(),
+        calls: await calls.find({ owner: me }).sort({ _id: -1 }).limit(50).toArray(),
+      };
     });
 
     on("history", async ({ peer }) => {
@@ -258,7 +276,7 @@ export function register(nsp, { env = process.env } = {}) {
       await messages.updateMany({ pair: pairOf(me, String(peer)), to: me }, { $set: { read: true } });
     });
 
-    on("message:send", async ({ to, text, image, audio, duration, file, fileName, fileSize }) => {
+    on("message:send", async ({ to, text, image, audio, duration, file, fileName, fileSize, clientId }) => {
       const { pair, rooms } = await target(to);
       const sender = await users.findOne({ _id: me }, { projection: { name: 1 } });
       const msg = { _id: new ObjectId(), pair, from: me, fromName: sender?.name, to, at: Date.now(), read: false };
@@ -270,10 +288,18 @@ export function register(nsp, { env = process.env } = {}) {
       } else if (typeof image === "string" && image.startsWith("data:image/") && image.length <= 900_000) msg.image = image;
       else if (typeof text === "string" && text.trim()) msg.text = text.trim().slice(0, 4000);
       else throw new Error("Empty or too large");
+
       await messages.insertOne(blob ? { ...msg, blob } : msg);
-      nsp.to(rooms).emit("message:new", msg);
+      const safeClientId = typeof clientId === "string" ? clientId.slice(0, 64) : undefined;
+      nsp.to(rooms).emit("message:new", safeClientId ? { ...msg, clientId: safeClientId } : msg);
+
       const others = rooms.map((r) => r.slice(5)).filter((u) => u !== me);
-      notify(others, sender?.name || "SSE Connect", "Sent you a message", "messages").catch((e) => console.warn("[connect] push failed", e.message));
+      const pushBody = msg.image ? "📷 Photo" : msg.kind === "voice" ? "🎤 Voice message" : msg.kind === "file" ? `📄 ${msg.fileName}` : msg.text.slice(0, 120);
+      const notifyPeer = String(to).startsWith("g:") ? to : me;
+      notify(others, sender?.name || "SSE Connect", pushBody, "messages", { peer: notifyPeer })
+        .catch((e) => console.warn("[connect] push failed", e.message));
+
+      return { _id: msg._id, at: msg.at, clientId: safeClientId };
     });
 
     on("profile:get", async ({ peer }) => (await users.findOne({ _id: await known(peer) }))?.banner || null);

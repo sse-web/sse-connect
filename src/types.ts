@@ -16,6 +16,7 @@ export type SheetMode =
   | 'Help & Support';
 
 export type MessageType = 'text' | 'image' | 'voice' | 'file';
+export type MessageStatus = 'sending' | 'sent' | 'failed';
 
 export interface Contact {
   id: string;
@@ -44,6 +45,8 @@ export interface Story {
 
 export interface Message {
   id: string;
+  clientId?: string;
+  status?: MessageStatus;
   from: 'me' | 'them';
   sender?: string;
   time: string;

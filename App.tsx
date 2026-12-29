@@ -1,5 +1,5 @@
 import './global.css';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -8,6 +8,7 @@ import {
   Image,
   ImageSourcePropType,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -19,48 +20,40 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
+import * as Notifications from 'expo-notifications';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient as SvgGradient, Path, Stop } from 'react-native-svg';
 import * as I from 'lucide-react-native';
 import type { LucideIcon } from 'lucide-react-native';
-import {
-  ASSETS,
-  BANNER,
-  EMOJIS,
-  INITIAL_SETTINGS,
-} from './src/data';
+import { ASSETS, BANNER, EMOJIS, INITIAL_SETTINGS } from './src/data';
 import { useCalls, CallScreen } from './src/calls';
 import { Stories } from './src/Stories';
 import { Friends } from './src/Friends';
 import { CALLS_ENABLED } from './src/config';
 import { Onboarding } from './src/Onboarding';
+import { sendTestNotification } from './src/push';
 import { useBackend, toContact } from './src/useBackend';
 import type {
-  CallLog,
   CallState,
-  ChatThread,
   GradientPair,
   HomeTab,
   MediaTab,
   Message,
   ScreenName,
   SettingsPrefs,
-  SheetMode,
-  Story,
   SharedFile,
   SharedLink,
+  SheetMode,
+  Story,
   TrayMode,
 } from './src/types';
 
 const BRAND: GradientPair = ['#6355FF', '#5240F5'];
 
-const formatNow = (): string =>
-  new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-
 const formatDuration = (sec: number): string =>
   `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 
-const BrandLogo = ({ size = 84 }: { size?: number }) => (
+const BrandLogo = React.memo(({ size = 84 }: { size?: number }) => (
   <Svg width={size} height={size} viewBox="0 0 88 88" fill="none">
     <Defs>
       <SvgGradient id="brandBubbleGrad" x1="12" y1="10" x2="76" y2="78" gradientUnits="userSpaceOnUse">
@@ -76,9 +69,9 @@ const BrandLogo = ({ size = 84 }: { size?: number }) => (
     <Circle cx="44" cy="42.5" r="4.8" fill="#FFFFFF" />
     <Circle cx="58" cy="42.5" r="4.8" fill="#FFFFFF" />
   </Svg>
-);
+));
 
-const WelcomeWaves = () => (
+const WelcomeWaves = React.memo(() => (
   <View pointerEvents="none" className="absolute bottom-0 left-0 right-0 h-[52%]">
     <Svg width="100%" height="100%" viewBox="0 0 390 420" preserveAspectRatio="none">
       <Defs>
@@ -102,7 +95,7 @@ const WelcomeWaves = () => (
       />
     </Svg>
   </View>
-);
+));
 
 interface BtnProps {
   icon: LucideIcon;
@@ -113,15 +106,17 @@ interface BtnProps {
   cls?: string;
 }
 
-const Btn = ({ icon: Ico, onPress, label, color = '#334155', size = 20, cls = 'w-10 h-10' }: BtnProps) => (
-  <Pressable
-    accessibilityRole="button"
-    accessibilityLabel={label}
-    onPress={onPress}
-    className={`${cls} rounded-full items-center justify-center active:opacity-60`}
-  >
-    <Ico size={size} color={color} />
-  </Pressable>
+const Btn = React.memo(
+  ({ icon: Ico, onPress, label, color = '#334155', size = 20, cls = 'w-10 h-10' }: BtnProps) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      className={`${cls} rounded-full items-center justify-center active:opacity-60`}
+    >
+      <Ico size={size} color={color} />
+    </Pressable>
+  )
 );
 
 interface AvatarProps {
@@ -134,56 +129,58 @@ interface AvatarProps {
   showAddBadge?: boolean;
 }
 
-const Avatar = ({
-  uri,
-  initials,
-  colors,
-  isGroup = false,
-  size = 48,
-  showOnline = false,
-  showAddBadge = false,
-}: AvatarProps) => {
-  const dotSize = Math.max(12, Math.round(size * 0.25));
-  return (
-    <View style={{ width: size, height: size }}>
-      <LinearGradient
-        colors={[colors[0], colors[1]]}
-        style={{
-          width: size,
-          height: size,
-          borderRadius: size / 2,
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        {uri ? (
-          <Image source={{ uri }} style={{ width: size, height: size, borderRadius: size / 2 }} />
-        ) : isGroup ? (
-          <I.Users size={size * 0.42} color="#FFFFFF" />
-        ) : (
-          <Text style={{ fontSize: Math.max(13, Math.round(size * 0.34)) }} className="text-white font-bold">
-            {initials}
-          </Text>
-        )}
-      </LinearGradient>
-      {showAddBadge ? (
-        <View
-          style={{ width: dotSize + 6, height: dotSize + 6, borderRadius: (dotSize + 6) / 2 }}
-          className="absolute -bottom-0.5 -right-0.5 bg-[#5B4BFF] border-2 border-white items-center justify-center"
+const Avatar = React.memo(
+  ({
+    uri,
+    initials,
+    colors,
+    isGroup = false,
+    size = 48,
+    showOnline = false,
+    showAddBadge = false,
+  }: AvatarProps) => {
+    const dotSize = Math.max(12, Math.round(size * 0.25));
+    return (
+      <View style={{ width: size, height: size }}>
+        <LinearGradient
+          colors={[colors[0], colors[1]]}
+          style={{
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
         >
-          <I.Plus size={11} color="#FFFFFF" strokeWidth={3} />
-        </View>
-      ) : showOnline ? (
-        <View
-          style={{ width: dotSize, height: dotSize, borderRadius: dotSize / 2 }}
-          className="absolute bottom-0 right-0 bg-[#22C55E] border-2 border-white"
-        />
-      ) : null}
-    </View>
-  );
-};
+          {uri ? (
+            <Image source={{ uri }} style={{ width: size, height: size, borderRadius: size / 2 }} />
+          ) : isGroup ? (
+            <I.Users size={size * 0.42} color="#FFFFFF" />
+          ) : (
+            <Text style={{ fontSize: Math.max(13, Math.round(size * 0.34)) }} className="text-white font-bold">
+              {initials}
+            </Text>
+          )}
+        </LinearGradient>
+        {showAddBadge ? (
+          <View
+            style={{ width: dotSize + 6, height: dotSize + 6, borderRadius: (dotSize + 6) / 2 }}
+            className="absolute -bottom-0.5 -right-0.5 bg-[#5B4BFF] border-2 border-white items-center justify-center"
+          >
+            <I.Plus size={11} color="#FFFFFF" strokeWidth={3} />
+          </View>
+        ) : showOnline ? (
+          <View
+            style={{ width: dotSize, height: dotSize, borderRadius: dotSize / 2 }}
+            className="absolute bottom-0 right-0 bg-[#22C55E] border-2 border-white"
+          />
+        ) : null}
+      </View>
+    );
+  }
+);
 
-const Primary = ({ title, onPress }: { title: string; onPress: () => void }) => (
+const Primary = React.memo(({ title, onPress }: { title: string; onPress: () => void }) => (
   <Pressable accessibilityRole="button" onPress={onPress} className="self-stretch active:opacity-85">
     <LinearGradient
       colors={[BRAND[0], BRAND[1]]}
@@ -192,7 +189,7 @@ const Primary = ({ title, onPress }: { title: string; onPress: () => void }) => 
       <Text className="text-white font-semibold text-base">{title}</Text>
     </LinearGradient>
   </Pressable>
-);
+));
 
 interface HeaderProps {
   title: string;
@@ -265,23 +262,199 @@ const Sheet = ({ visible, close, children }: SheetProps) => {
   );
 };
 
+interface MessageBubbleProps {
+  m: Message;
+  isGroup?: boolean;
+  isMintTheme: boolean;
+  onPhoto: (src: ImageSourcePropType) => void;
+  onAttachment: (id: string, kind: string, name?: string) => void;
+  onRetry: (m: Message) => void;
+}
+
+const MessageBubble = React.memo(
+  ({ m, isGroup, isMintTheme, onPhoto, onAttachment, onRetry }: MessageBubbleProps) => {
+    const mine = m.from === 'me';
+    const isSending = m.status === 'sending';
+    const isFailed = m.status === 'failed';
+    const bubbleBg = mine
+      ? isMintTheme
+        ? 'self-end bg-[#DCF8C6]'
+        : 'self-end bg-[#5B4BFF]'
+      : 'self-start bg-white border border-slate-100';
+    const bodyColor = mine && !isMintTheme ? 'text-white' : 'text-slate-800';
+    const timeColor = mine
+      ? isMintTheme
+        ? 'text-emerald-700/70'
+        : 'text-indigo-200'
+      : 'text-slate-400';
+
+    return (
+      <View className={`max-w-[80%] rounded-2xl p-3 ${bubbleBg} ${isSending ? 'opacity-80' : ''}`}>
+        {!mine && isGroup && !!m.sender && (
+          <Text className="text-xs font-bold text-[#5B4BFF] mb-1">{m.sender}</Text>
+        )}
+        {m.src ? (
+          <Pressable onPress={() => onPhoto(m.src!)}>
+            <Image source={m.src} className="w-56 h-36 rounded-xl" resizeMode="cover" />
+          </Pressable>
+        ) : m.type === 'voice' ? (
+          <Pressable
+            onPress={() => onAttachment(m.id, 'voice', m.fileName)}
+            className="flex-row items-center gap-2"
+          >
+            <I.Play size={15} color={mine && !isMintTheme ? '#FFFFFF' : '#5B4BFF'} />
+            <Text className={bodyColor}>Voice message · {m.duration ?? '0:05'}</Text>
+          </Pressable>
+        ) : m.type === 'file' ? (
+          <Pressable
+            onPress={() => onAttachment(m.id, 'file', m.fileName)}
+            className="flex-row items-center gap-2"
+          >
+            <I.FileText size={16} color={mine && !isMintTheme ? '#FFFFFF' : '#5B4BFF'} />
+            <Text className={bodyColor}>
+              {m.fileName ?? 'Attachment'}
+              {m.fileSize ? ` (${m.fileSize})` : ''}
+            </Text>
+          </Pressable>
+        ) : (
+          <Text className={bodyColor}>{m.text}</Text>
+        )}
+
+        {isFailed ? (
+          <Pressable onPress={() => onRetry(m)} className="flex-row items-center gap-1 self-end mt-1">
+            <I.RotateCcw size={11} color="#FCA5A5" />
+            <Text className="text-[10px] font-semibold text-red-200">Failed · Tap to retry</Text>
+          </Pressable>
+        ) : (
+          <Text className={`text-[10px] self-end mt-1 ${timeColor}`}>
+            {m.time}
+            {mine ? (isSending ? ' ◷' : ' ✓✓') : ''}
+          </Text>
+        )}
+      </View>
+    );
+  }
+);
+
+interface ChatInputBarProps {
+  onSend: (extra: Omit<Message, 'id' | 'from' | 'time'>) => void;
+}
+
+// Isolated input bar keeps keystroke state local so typing never re-renders the message FlatList
+const ChatInputBar = React.memo(({ onSend }: ChatInputBarProps) => {
+  const [text, setText] = useState('');
+  const [tray, setTray] = useState<TrayMode>('');
+
+  const handlePrimarySend = () => {
+    const trimmed = text.trim();
+    if (trimmed) {
+      setText('');
+      setTray('');
+      onSend({ type: 'text', text: trimmed });
+    } else {
+      setTray('');
+      onSend({ type: 'voice', duration: '0:05' });
+    }
+  };
+
+  return (
+    <View>
+      {tray === 'emoji' && (
+        <View className="flex-row flex-wrap bg-white px-3 py-2 border-t border-slate-100">
+          {EMOJIS.map((emoji) => (
+            <Pressable key={emoji} className="p-2" onPress={() => setText((prev) => prev + emoji)}>
+              <Text className="text-2xl">{emoji}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+
+      {tray === 'attach' && (
+        <View className="flex-row bg-white py-3 gap-6 justify-center border-t border-slate-100">
+          <Pressable
+            onPress={() => {
+              setTray('');
+              onSend({ type: 'image', src: ASSETS.hunza });
+            }}
+            className="items-center gap-1 active:opacity-70"
+          >
+            <View className="w-11 h-11 rounded-full bg-indigo-50 items-center justify-center">
+              <I.Image size={20} color="#5B4BFF" />
+            </View>
+            <Text className="text-xs text-slate-600">Photo</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              setTray('');
+              onSend({ type: 'file', fileName: 'project.pdf', fileSize: '2.4 MB' });
+            }}
+            className="items-center gap-1 active:opacity-70"
+          >
+            <View className="w-11 h-11 rounded-full bg-emerald-50 items-center justify-center">
+              <I.FileText size={20} color="#10B981" />
+            </View>
+            <Text className="text-xs text-slate-600">Document</Text>
+          </Pressable>
+        </View>
+      )}
+
+      <View className="flex-row items-center bg-white px-2 py-2 gap-1 border-t border-slate-100">
+        <Btn
+          icon={I.Plus}
+          label="Attach"
+          onPress={() => setTray((prev) => (prev === 'attach' ? '' : 'attach'))}
+        />
+        <View className="flex-1 flex-row items-center rounded-full bg-slate-100 pl-4">
+          <TextInput
+            value={text}
+            onChangeText={setText}
+            onSubmitEditing={handlePrimarySend}
+            returnKeyType="send"
+            blurOnSubmit={false}
+            placeholder="Type a message..."
+            placeholderTextColor="#94a3b8"
+            className="flex-1 py-2.5 text-slate-800"
+          />
+          <Btn
+            icon={I.Smile}
+            label="Emoji"
+            onPress={() => setTray((prev) => (prev === 'emoji' ? '' : 'emoji'))}
+          />
+        </View>
+        <Btn
+          icon={text.trim() ? I.Send : I.Mic}
+          label={text.trim() ? 'Send message' : 'Send voice message'}
+          color="#FFFFFF"
+          cls="w-11 h-11 bg-[#5B4BFF]"
+          onPress={handlePrimarySend}
+        />
+      </View>
+    </View>
+  );
+});
+
 function Main() {
   const api = useBackend();
   const calls = useCalls(api);
   const CONTACTS = api.contacts;
-  const self = toContact(api.me);
-  const PROFILE_DEFAULTS = { name: self.name, initials: self.initials, colors: self.colors, photo: self.photo, about: self.about };
-  const STORIES: Story[] = []; // stories have no backend yet
-  const SHARED_FILES: SharedFile[] = [];
-  const SHARED_LINKS: SharedLink[] = [];
+  const self = useMemo(() => toContact(api.me), [api.me]);
+  const PROFILE_DEFAULTS = useMemo(
+    () => ({
+      name: self.name,
+      initials: self.initials,
+      colors: self.colors,
+      photo: self.photo,
+      about: self.about,
+    }),
+    [self]
+  );
+
   const [screen, setScreen] = useState<ScreenName>('welcome');
   const [prevScreen, setPrevScreen] = useState<ScreenName>('home');
   const [tab, setTab] = useState<HomeTab>('chats');
   const [id, setId] = useState<string>('');
   const { chats, setChats, callLogs } = api;
   const [q, setQ] = useState<string>('');
-  const [text, setText] = useState<string>('');
-  const [tray, setTray] = useState<TrayMode>('');
   const [sheet, setSheet] = useState<SheetMode>('');
   const [story, setStory] = useState<Story | null>(null);
   const [photo, setPhoto] = useState<ImageSourcePropType | null>(null);
@@ -295,14 +468,51 @@ function Main() {
   const [loginPassword, setLoginPassword] = useState<string>('');
 
   const feedRef = useRef<FlatList<Message>>(null);
-  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const prevMsgCountRef = useRef<number>(0);
 
   const c = CONTACTS[id] ?? toContact(null);
-  const MEDIA = (chats.find((x) => x.id === id)?.messages ?? []).flatMap((m) => (m.src ? [m.src] : []));
   const chat = useMemo(
     () => chats.find((x) => x.id === id) ?? { id, preview: '', time: '', unread: 0, messages: [] },
     [chats, id]
   );
+
+  const MEDIA = useMemo(
+    () => chat.messages.flatMap((m) => (m.src ? [m.src] : [])),
+    [chat.messages]
+  );
+
+  const SHARED_FILES = useMemo<SharedFile[]>(
+    () =>
+      chat.messages
+        .filter((m) => m.type === 'file')
+        .map((m) => ({
+          id: m.id,
+          name: m.fileName ?? 'Attachment',
+          size: m.fileSize ?? '',
+          kind: (m.fileName ?? '').toLowerCase().endsWith('.mp3') ? 'audio' : 'pdf',
+        })),
+    [chat.messages]
+  );
+
+  const SHARED_LINKS = useMemo<SharedLink[]>(() => {
+    const found: SharedLink[] = [];
+    const urlRegex = /https?:\/\/[^\s]+/gi;
+    for (const m of chat.messages) {
+      if (!m.text) continue;
+      const matches = m.text.match(urlRegex);
+      if (!matches) continue;
+      for (const url of matches) {
+        found.push({
+          id: `${m.id}-${found.length}`,
+          title: url.replace(/^https?:\/\//i, '').slice(0, 48),
+          url,
+          domain: url.replace(/^https?:\/\//i, '').split('/')[0] ?? '',
+        });
+      }
+    }
+    return found;
+  }, [chat.messages]);
+
   const totalUnread = useMemo(() => chats.reduce((sum, item) => sum + item.unread, 0), [chats]);
   const filteredChats = useMemo(() => {
     const query = q.trim().toLowerCase();
@@ -311,14 +521,23 @@ function Main() {
       const contact = CONTACTS[x.id];
       return `${contact?.name ?? ''} ${x.preview}`.toLowerCase().includes(query);
     });
-  }, [chats, q]);
+  }, [chats, q, CONTACTS]);
 
+  // Smoothly scroll chat to bottom only when new messages arrive or when opening a chat
   useEffect(() => {
-    return () => {
-      timersRef.current.forEach((timer) => clearTimeout(timer));
-      timersRef.current = [];
-    };
-  }, []);
+    if (screen !== 'chat') {
+      prevMsgCountRef.current = 0;
+      return;
+    }
+    const count = chat.messages.length;
+    if (count > 0 && count !== prevMsgCountRef.current) {
+      const animate = prevMsgCountRef.current > 0;
+      prevMsgCountRef.current = count;
+      requestAnimationFrame(() => {
+        feedRef.current?.scrollToEnd({ animated: animate });
+      });
+    }
+  }, [screen, id, chat.messages.length]);
 
   useEffect(() => {
     if (screen !== 'call') return;
@@ -355,20 +574,36 @@ function Main() {
     return () => sub.remove();
   }, [screen, prevScreen, sheet, story, photo, call.sec, call.video, id]);
 
+  // Only switch between welcome/home when authentication state actually changes
+  const loggedIn = Boolean(api.me?._id);
   useEffect(() => {
-    setScreen(api.me ? 'home' : 'welcome');
+    setScreen(loggedIn ? 'home' : 'welcome');
     setSheet('');
-    if (api.me) {
-      setAbout(api.me.about ?? '');
-      setPrefs({ ...api.defaults, ...api.me.prefs });
-    }
+  }, [loggedIn]);
+
+  // Sync profile fields from server without kicking the user off their current screen
+  useEffect(() => {
+    if (!api.me) return;
+    setAbout(api.me.about ?? '');
+    setPrefs({ ...api.defaults, ...api.me.prefs });
   }, [api.me?._id, api.me?.about]);
 
   useEffect(() => {
     if (screen === 'home') api.close();
   }, [screen]);
 
-  // save profile and settings shortly after they change
+  // Open the relevant chat when the user taps a notification
+  useEffect(() => {
+    const sub = Notifications.addNotificationResponseReceivedListener((res) => {
+      const peer = res.notification.request.content.data?.peer;
+      if (typeof peer === 'string' && peer.length > 0 && api.me) {
+        openChat(peer);
+      }
+    });
+    return () => sub.remove();
+  }, [api.me]);
+
+  // Save profile and settings shortly after they change
   useEffect(() => {
     if (!api.me) return;
     const t = setTimeout(() => api.saveProfile(about, prefs), 800);
@@ -381,26 +616,53 @@ function Main() {
     if (screen === 'profile' && id) api.getBanner(id).then(setPeerBanner);
   }, [screen, id]);
 
-  const navigateWithBack = (target: ScreenName) => {
-    setPrevScreen(screen);
-    setScreen(target);
-  };
+  const navigateWithBack = useCallback(
+    (target: ScreenName) => {
+      setPrevScreen(screen);
+      setScreen(target);
+    },
+    [screen]
+  );
 
-  const openChat = (nextId: string) => {
-    setId(nextId);
-    api.open(nextId);
-    setChats((list) => list.map((x) => (x.id === nextId ? { ...x, unread: 0 } : x)));
-    setTray('');
-    setSheet('');
-    setScreen('chat');
-  };
+  const openChat = useCallback(
+    (nextId: string) => {
+      setId(nextId);
+      api.open(nextId);
+      setChats((list) => list.map((x) => (x.id === nextId ? { ...x, unread: 0 } : x)));
+      setSheet('');
+      setScreen('chat');
+    },
+    [api, setChats]
+  );
 
-  const sendMessage = (extra: Omit<Message, 'id' | 'from' | 'time'>) => {
-    if (!api.online) return Alert.alert('SSE Connect', 'You are offline. Send it when you reconnect.');
-    setText('');
-    setTray('');
-    api.send(id, extra);
-  };
+  const sendMessage = useCallback(
+    (extra: Omit<Message, 'id' | 'from' | 'time'>) => {
+      if (!api.online) {
+        Alert.alert('SSE Connect', 'You are offline. Reconnect to send messages.');
+        return;
+      }
+      api.send(id, extra);
+    },
+    [api, id]
+  );
+
+  const handleRetryMessage = useCallback(
+    (m: Message) => {
+      api.retryMessage(id, m);
+    },
+    [api, id]
+  );
+
+  const handleOpenPhoto = useCallback((src: ImageSourcePropType) => {
+    setPhoto(src);
+  }, []);
+
+  const handleOpenAttachment = useCallback(
+    (msgId: string, kind: string, name?: string) => {
+      api.openAttachment(msgId, kind, name);
+    },
+    [api]
+  );
 
   const startCall = (nextId: string, video: boolean) => {
     calls.start(nextId, video);
@@ -417,26 +679,14 @@ function Main() {
 
   const isViewingSelfProfile = prevScreen === 'home' && tab === 'settings';
 
-  const renderChatHeader = () => (
-    <View>
-      <View className="mx-5 mb-3 flex-row items-center rounded-full bg-slate-100 px-4">
-        <I.Search size={16} color="#94a3b8" />
-        <TextInput
-          value={q}
-          onChangeText={setQ}
-          placeholder="Search chats..."
-          placeholderTextColor="#94a3b8"
-          className="flex-1 py-2.5 px-3 text-slate-800"
-        />
-        {q.length > 0 && (
-          <Pressable onPress={() => setQ('')} hitSlop={8}>
-            <I.X size={16} color="#94a3b8" />
-          </Pressable>
-        )}
-      </View>
-      <Stories api={api} />
-    </View>
-  );
+  const storiesHeader = useMemo(() => <Stories api={api} />, [api]);
+
+  const pushStatusLabel =
+    api.pushStatus === 'granted'
+      ? 'Push & local notifications active'
+      : api.pushStatus === 'denied'
+        ? 'Permission denied — enable in Android Settings'
+        : 'Local alerts active (add Firebase for killed-app push)';
 
   let body: React.ReactNode;
 
@@ -485,64 +735,92 @@ function Main() {
         />
 
         {tab === 'chats' ? (
-          <FlatList
-            data={filteredChats}
-            keyExtractor={(item) => item.id}
-            ListHeaderComponent={renderChatHeader}
-            ListEmptyComponent={
-              <Text className="text-center text-slate-400 py-10">No matching chats</Text>
-            }
-            renderItem={({ item }) => {
-              const contact = CONTACTS[item.id];
-              if (!contact) return null;
-              return (
-                <Row
-                  onPress={() => openChat(item.id)}
-                  left={
-                    <Avatar
-                      initials={contact.initials}
-                      colors={contact.colors} uri={contact.photo}
-                      isGroup={contact.isGroup}
-                      showOnline={!contact.isGroup && contact.online}
-                    />
-                  }
-                  title={contact.name}
-                  sub={
-                    item.isVoicePreview ? (
-                      <View className="flex-row items-center gap-1 mt-0.5">
-                        <I.Mic size={13} color="#5B4BFF" />
-                        <Text className="text-[13px] text-slate-500">Voice message</Text>
-                      </View>
-                    ) : (
-                      item.preview
-                    )
-                  }
-                  right={
-                    <View className="items-end gap-1.5">
-                      <Text
-                        className={`text-[11px] ${
-                          item.unread > 0 ? 'text-[#5B4BFF] font-semibold' : 'text-slate-400'
-                        }`}
-                      >
-                        {item.time}
-                      </Text>
-                      {item.unread > 0 ? (
-                        <View className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#22C55E] items-center justify-center">
-                          <Text className="text-white text-[11px] font-bold">{item.unread}</Text>
+          <View className="flex-1">
+            <View className="mx-5 mb-3 flex-row items-center rounded-full bg-slate-100 px-4">
+              <I.Search size={16} color="#94a3b8" />
+              <TextInput
+                value={q}
+                onChangeText={setQ}
+                placeholder="Search chats..."
+                placeholderTextColor="#94a3b8"
+                className="flex-1 py-2.5 px-3 text-slate-800"
+              />
+              {q.length > 0 && (
+                <Pressable onPress={() => setQ('')} hitSlop={8}>
+                  <I.X size={16} color="#94a3b8" />
+                </Pressable>
+              )}
+            </View>
+            <FlatList
+              data={filteredChats}
+              keyExtractor={(item) => item.id}
+              ListHeaderComponent={storiesHeader}
+              keyboardShouldPersistTaps="handled"
+              removeClippedSubviews
+              initialNumToRender={12}
+              maxToRenderPerBatch={10}
+              windowSize={7}
+              ListEmptyComponent={
+                <View className="items-center px-8 py-12 gap-2">
+                  <Text className="text-slate-400 text-center">
+                    {q.trim() ? 'No matching chats' : 'No chats yet. Add friends in the People tab to start chatting.'}
+                  </Text>
+                </View>
+              }
+              renderItem={({ item }) => {
+                const contact = CONTACTS[item.id];
+                if (!contact) return null;
+                return (
+                  <Row
+                    onPress={() => openChat(item.id)}
+                    left={
+                      <Avatar
+                        initials={contact.initials}
+                        colors={contact.colors}
+                        uri={contact.photo}
+                        isGroup={contact.isGroup}
+                        showOnline={!contact.isGroup && contact.online}
+                      />
+                    }
+                    title={contact.name}
+                    sub={
+                      item.isVoicePreview ? (
+                        <View className="flex-row items-center gap-1 mt-0.5">
+                          <I.Mic size={13} color="#5B4BFF" />
+                          <Text className="text-[13px] text-slate-500">Voice message</Text>
                         </View>
-                      ) : item.hasCallIcon ? (
-                        <I.Phone size={15} color="#94a3b8" />
-                      ) : null}
-                    </View>
-                  }
-                />
-              );
-            }}
-          />
+                      ) : (
+                        item.preview
+                      )
+                    }
+                    right={
+                      <View className="items-end gap-1.5">
+                        <Text
+                          className={`text-[11px] ${
+                            item.unread > 0 ? 'text-[#5B4BFF] font-semibold' : 'text-slate-400'
+                          }`}
+                        >
+                          {item.time}
+                        </Text>
+                        {item.unread > 0 ? (
+                          <View className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#22C55E] items-center justify-center">
+                            <Text className="text-white text-[11px] font-bold">{item.unread}</Text>
+                          </View>
+                        ) : item.hasCallIcon ? (
+                          <I.Phone size={15} color="#94a3b8" />
+                        ) : null}
+                      </View>
+                    }
+                  />
+                );
+              }}
+            />
+          </View>
         ) : tab === 'calls' ? (
           <FlatList
             data={callLogs}
             keyExtractor={(item) => item.id}
+            ListEmptyComponent={<Text className="text-center text-slate-400 py-10">No recent calls</Text>}
             renderItem={({ item }) => {
               const contact = CONTACTS[item.contactId];
               if (!contact) return null;
@@ -551,7 +829,8 @@ function Main() {
                   left={
                     <Avatar
                       initials={contact.initials}
-                      colors={contact.colors} uri={contact.photo}
+                      colors={contact.colors}
+                      uri={contact.photo}
                       isGroup={contact.isGroup}
                       showOnline={!contact.isGroup && contact.online}
                     />
@@ -571,14 +850,15 @@ function Main() {
             }}
           />
         ) : tab === 'people' ? (
-          <Friends api={api} onChat={(friendId) => openChat(friendId)} />
+          <Friends api={api} onChat={openChat} />
         ) : (
           <ScrollView className="flex-1">
             <Row
               left={
                 <Avatar
                   initials={PROFILE_DEFAULTS.initials}
-                  colors={PROFILE_DEFAULTS.colors} uri={PROFILE_DEFAULTS.photo}
+                  colors={PROFILE_DEFAULTS.colors}
+                  uri={PROFILE_DEFAULTS.photo}
                   showOnline
                 />
               }
@@ -608,6 +888,13 @@ function Main() {
                 }
               />
             ))}
+            <Row
+              left={<I.Bell size={19} color="#5B4BFF" />}
+              title="Notification diagnostics"
+              sub={pushStatusLabel}
+              right={<I.ChevronRight size={18} color="#94a3b8" />}
+              onPress={() => setSheet('Notifications')}
+            />
             <Row
               left={<I.LogOut size={19} color="#EF4444" />}
               title="Log out"
@@ -650,7 +937,7 @@ function Main() {
 
     body = (
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         className="flex-1 bg-[#F9F9FC]"
       >
         <View className="flex-row items-center px-2 py-2 bg-white border-b border-slate-100">
@@ -661,7 +948,8 @@ function Main() {
           >
             <Avatar
               initials={c.initials}
-              colors={c.colors} uri={c.photo}
+              colors={c.colors}
+              uri={c.photo}
               isGroup={c.isGroup}
               size={40}
               showOnline={!c.isGroup && c.online}
@@ -673,7 +961,9 @@ function Main() {
               <Text className="text-xs text-emerald-500">{c.status}</Text>
             </View>
           </Pressable>
-          {CALLS_ENABLED && !c.isGroup && <Btn icon={I.Phone} label="Voice call" onPress={() => startCall(id, false)} />}
+          {CALLS_ENABLED && !c.isGroup && (
+            <Btn icon={I.Phone} label="Voice call" onPress={() => startCall(id, false)} />
+          )}
           {CALLS_ENABLED && <Btn icon={I.Video} label="Video call" onPress={() => startCall(id, true)} />}
           <Btn icon={I.MoreVertical} label="Media and files" onPress={() => navigateWithBack('media')} />
         </View>
@@ -681,124 +971,31 @@ function Main() {
         <FlatList
           ref={feedRef}
           data={chat.messages}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={{ padding: 16, gap: 10 }}
-          onContentSizeChange={() => feedRef.current?.scrollToEnd({ animated: true })}
-          renderItem={({ item: m }) => {
-            const mine = m.from === 'me';
-            const bubbleBg = mine
-              ? isMintTheme
-                ? 'self-end bg-[#DCF8C6]'
-                : 'self-end bg-[#5B4BFF]'
-              : 'self-start bg-white border border-slate-100';
-            const bodyColor = mine && !isMintTheme ? 'text-white' : 'text-slate-800';
-            const timeColor = mine
-              ? isMintTheme
-                ? 'text-emerald-700/70'
-                : 'text-indigo-200'
-              : 'text-slate-400';
-
-            return (
-              <View className={`max-w-[80%] rounded-2xl p-3 ${bubbleBg}`}>
-                {!mine && c.isGroup && !!m.sender && (
-                  <Text className="text-xs font-bold text-[#5B4BFF] mb-1">{m.sender}</Text>
-                )}
-                {m.src ? (
-                  <Pressable onPress={() => setPhoto(m.src ?? null)}>
-                    <Image source={m.src} className="w-56 h-36 rounded-xl" resizeMode="cover" />
-                  </Pressable>
-                ) : m.type === 'voice' ? (
-                  <Pressable onPress={() => api.openAttachment(m.id, 'voice', m.fileName)} className="flex-row items-center gap-2">
-                    <I.Play size={15} color={mine && !isMintTheme ? '#FFFFFF' : '#5B4BFF'} />
-                    <Text className={bodyColor}>Voice message · {m.duration ?? '0:05'}</Text>
-                  </Pressable>
-                ) : m.type === 'file' ? (
-                  <Pressable onPress={() => api.openAttachment(m.id, 'file', m.fileName)} className="flex-row items-center gap-2">
-                    <I.FileText size={16} color={mine && !isMintTheme ? '#FFFFFF' : '#5B4BFF'} />
-                    <Text className={bodyColor}>
-                      {m.fileName ?? 'Attachment'}
-                      {m.fileSize ? ` (${m.fileSize})` : ''}
-                    </Text>
-                  </Pressable>
-                ) : (
-                  <Text className={bodyColor}>{m.text}</Text>
-                )}
-                <Text className={`text-[10px] self-end mt-1 ${timeColor}`}>
-                  {m.time}
-                  {mine ? ' ✓✓' : ''}
-                </Text>
-              </View>
-            );
-          }}
+          keyExtractor={(item) => item.clientId ?? item.id}
+          contentContainerStyle={{ padding: 16, gap: 10, flexGrow: 1 }}
+          keyboardShouldPersistTaps="handled"
+          removeClippedSubviews
+          initialNumToRender={20}
+          maxToRenderPerBatch={12}
+          windowSize={7}
+          ListEmptyComponent={
+            <View className="flex-1 items-center justify-center py-16">
+              <Text className="text-slate-400 text-sm">Say hello to {c.shortName} 👋</Text>
+            </View>
+          }
+          renderItem={({ item }) => (
+            <MessageBubble
+              m={item}
+              isGroup={c.isGroup}
+              isMintTheme={isMintTheme}
+              onPhoto={handleOpenPhoto}
+              onAttachment={handleOpenAttachment}
+              onRetry={handleRetryMessage}
+            />
+          )}
         />
 
-        {tray === 'emoji' && (
-          <View className="flex-row flex-wrap bg-white px-3 py-2 border-t border-slate-100">
-            {EMOJIS.map((emoji) => (
-              <Pressable key={emoji} className="p-2" onPress={() => setText((prev) => prev + emoji)}>
-                <Text className="text-2xl">{emoji}</Text>
-              </Pressable>
-            ))}
-          </View>
-        )}
-
-        {tray === 'attach' && (
-          <View className="flex-row bg-white py-3 gap-6 justify-center border-t border-slate-100">
-            <Pressable
-              onPress={() => sendMessage({ type: 'image', src: ASSETS.hunza })}
-              className="items-center gap-1"
-            >
-              <View className="w-11 h-11 rounded-full bg-indigo-50 items-center justify-center">
-                <I.Image size={20} color="#5B4BFF" />
-              </View>
-              <Text className="text-xs text-slate-600">Photo</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => sendMessage({ type: 'file', fileName: 'project.pdf', fileSize: '2.4 MB' })}
-              className="items-center gap-1"
-            >
-              <View className="w-11 h-11 rounded-full bg-emerald-50 items-center justify-center">
-                <I.FileText size={20} color="#10B981" />
-              </View>
-              <Text className="text-xs text-slate-600">Document</Text>
-            </Pressable>
-          </View>
-        )}
-
-        <View className="flex-row items-center bg-white px-2 py-2 gap-1 border-t border-slate-100">
-          <Btn
-            icon={I.Plus}
-            label="Attach"
-            onPress={() => setTray(tray === 'attach' ? '' : 'attach')}
-          />
-          <View className="flex-1 flex-row items-center rounded-full bg-slate-100 pl-4">
-            <TextInput
-              value={text}
-              onChangeText={setText}
-              placeholder="Type a message..."
-              placeholderTextColor="#94a3b8"
-              className="flex-1 py-2.5 text-slate-800"
-            />
-            <Btn
-              icon={I.Smile}
-              label="Emoji"
-              onPress={() => setTray(tray === 'emoji' ? '' : 'emoji')}
-            />
-          </View>
-          <Btn
-            icon={text.trim() ? I.Send : I.Mic}
-            label={text.trim() ? 'Send message' : 'Send voice message'}
-            color="#FFFFFF"
-            cls="w-11 h-11 bg-[#5B4BFF]"
-            onPress={() =>
-              sendMessage(
-                text.trim()
-                  ? { type: 'text', text: text.trim() }
-                  : { type: 'voice', duration: '0:05' }
-              )
-            }
-          />
-        </View>
+        <ChatInputBar onSend={sendMessage} />
       </KeyboardAvoidingView>
     );
   } else if (screen === 'call') {
@@ -868,44 +1065,57 @@ function Main() {
           ))}
         </View>
         <ScrollView>
-          {mediaTab === 'Media' && (
-            <View className="flex-row flex-wrap gap-2 p-4">
-              {MEDIA.map((imgSrc, idx) => (
-                <Pressable key={idx} className="w-[31%] aspect-square" onPress={() => setPhoto(imgSrc)}>
-                  <Image source={imgSrc} className="w-full h-full rounded-2xl" resizeMode="cover" />
-                </Pressable>
-              ))}
-            </View>
-          )}
+          {mediaTab === 'Media' &&
+            (MEDIA.length > 0 ? (
+              <View className="flex-row flex-wrap gap-2 p-4">
+                {MEDIA.map((imgSrc, idx) => (
+                  <Pressable key={idx} className="w-[31%] aspect-square" onPress={() => setPhoto(imgSrc)}>
+                    <Image source={imgSrc} className="w-full h-full rounded-2xl" resizeMode="cover" />
+                  </Pressable>
+                ))}
+              </View>
+            ) : (
+              <Text className="text-center text-slate-400 py-12">No shared photos yet</Text>
+            ))}
           {mediaTab === 'Files' &&
-            SHARED_FILES.map((file) => (
-              <Row
-                key={file.id}
-                left={
-                  <View className="w-10 h-10 rounded-xl bg-indigo-50 items-center justify-center">
-                    {file.kind === 'audio' ? (
-                      <I.Music size={20} color="#EC4899" />
-                    ) : (
-                      <I.FileText size={20} color="#5B4BFF" />
-                    )}
-                  </View>
-                }
-                title={file.name}
-                sub={file.size}
-              />
+            (SHARED_FILES.length > 0 ? (
+              SHARED_FILES.map((file) => (
+                <Row
+                  key={file.id}
+                  onPress={() => api.openAttachment(file.id, 'file', file.name)}
+                  left={
+                    <View className="w-10 h-10 rounded-xl bg-indigo-50 items-center justify-center">
+                      {file.kind === 'audio' ? (
+                        <I.Music size={20} color="#EC4899" />
+                      ) : (
+                        <I.FileText size={20} color="#5B4BFF" />
+                      )}
+                    </View>
+                  }
+                  title={file.name}
+                  sub={file.size}
+                />
+              ))
+            ) : (
+              <Text className="text-center text-slate-400 py-12">No shared files yet</Text>
             ))}
           {mediaTab === 'Links' &&
-            SHARED_LINKS.map((link) => (
-              <Row
-                key={link.id}
-                left={
-                  <View className="w-10 h-10 rounded-xl bg-indigo-50 items-center justify-center">
-                    <I.Link size={19} color="#5B4BFF" />
-                  </View>
-                }
-                title={link.title}
-                sub={link.url}
-              />
+            (SHARED_LINKS.length > 0 ? (
+              SHARED_LINKS.map((link) => (
+                <Row
+                  key={link.id}
+                  onPress={() => Linking.openURL(link.url).catch(() => {})}
+                  left={
+                    <View className="w-10 h-10 rounded-xl bg-indigo-50 items-center justify-center">
+                      <I.Link size={19} color="#5B4BFF" />
+                    </View>
+                  }
+                  title={link.title}
+                  sub={link.url}
+                />
+              ))
+            ) : (
+              <Text className="text-center text-slate-400 py-12">No shared links yet</Text>
             ))}
         </ScrollView>
       </View>
@@ -921,36 +1131,44 @@ function Main() {
     body = (
       <ScrollView className="flex-1 bg-white">
         <View className="relative">
-          <View>
-            <Image
-              source={(isViewingSelfProfile ? api.me?.banner : peerBanner) ? { uri: isViewingSelfProfile ? api.me.banner : peerBanner! } : BANNER}
-              className="w-full h-44"
-              resizeMode="cover"
-            />
-            {isViewingSelfProfile && (
-              <Pressable accessibilityLabel="Change banner" onPress={api.pickBanner} className="absolute right-3 top-3 rounded-full bg-black/50 p-2.5">
-                <I.Camera size={18} color="#FFFFFF" />
-              </Pressable>
-            )}
-          </View>
-          <View className="absolute top-3 left-3 right-3 flex-row justify-between">
+          <Image
+            source={
+              (isViewingSelfProfile ? api.me?.banner : peerBanner)
+                ? { uri: isViewingSelfProfile ? api.me.banner : peerBanner! }
+                : BANNER
+            }
+            className="w-full h-44"
+            resizeMode="cover"
+          />
+          <View className="absolute top-3 left-3 right-3 flex-row justify-between items-center">
             <Btn
               icon={I.ArrowLeft}
               label="Back"
               color="#FFFFFF"
-              cls="w-10 h-10 bg-black/35"
+              cls="w-10 h-10 bg-black/40"
               onPress={() => {
                 setEditing(false);
                 setScreen(prevScreen);
               }}
             />
-            <Btn
-              icon={I.Settings}
-              label="Settings"
-              color="#FFFFFF"
-              cls="w-10 h-10 bg-black/35"
-              onPress={() => setSheet('Notifications')}
-            />
+            <View className="flex-row gap-2">
+              {isViewingSelfProfile && (
+                <Btn
+                  icon={I.Camera}
+                  label="Change banner"
+                  color="#FFFFFF"
+                  cls="w-10 h-10 bg-black/40"
+                  onPress={api.pickBanner}
+                />
+              )}
+              <Btn
+                icon={I.Settings}
+                label="Settings"
+                color="#FFFFFF"
+                cls="w-10 h-10 bg-black/40"
+                onPress={() => setSheet('Notifications')}
+              />
+            </View>
           </View>
         </View>
 
@@ -1019,7 +1237,11 @@ function Main() {
     <SafeAreaView
       style={{ flex: 1, backgroundColor: screen === 'call' ? '#1E222B' : '#FFFFFF' }}
     >
-      {api.me && !api.online && <Text className="bg-amber-100 py-1 text-center text-xs text-amber-900">Offline. Showing saved chats.</Text>}
+      {api.me && !api.online && (
+        <Text className="bg-amber-100 py-1 text-center text-xs font-medium text-amber-900">
+          Offline — showing saved chats
+        </Text>
+      )}
       <Onboarding api={api} />
       <CallScreen calls={calls} api={api} />
       <Modal visible={api.signingIn} transparent animationType="fade" onRequestClose={api.logout}>
@@ -1027,7 +1249,9 @@ function Main() {
           <View className="self-stretch items-center gap-3 rounded-3xl bg-white p-7">
             <ActivityIndicator size="large" color="#5B4BFF" />
             <Text className="text-lg font-bold text-[#18183B]">Signing you in…</Text>
-            <Text className="text-center text-slate-500">The first sign-in can take a minute while the server wakes up.</Text>
+            <Text className="text-center text-slate-500">
+              The first sign-in can take a minute while the server wakes up.
+            </Text>
             <Pressable onPress={api.logout} className="px-6 py-2">
               <Text className="font-semibold text-[#5B4BFF]">Cancel</Text>
             </Pressable>
@@ -1068,29 +1292,46 @@ function Main() {
         ) : sheet === 'new' ? (
           <>
             <Text className="text-lg font-bold text-[#18183B]">Start a New Chat</Text>
-            <ScrollView className="max-h-72">
-              {Object.values(CONTACTS).map((p) => (
-                <Row
-                  key={p.id}
-                  left={
-                    <Avatar
-                      initials={p.initials}
-                      colors={p.colors} uri={p.photo}
-                      isGroup={p.isGroup}
-                      size={38}
-                      showOnline={!p.isGroup && p.online}
-                    />
-                  }
-                  title={p.name}
-                  sub={p.about}
-                  onPress={() => openChat(p.id)}
+            {Object.values(CONTACTS).length === 0 ? (
+              <View className="py-4 gap-3 items-center">
+                <Text className="text-slate-500 text-center text-sm">
+                  You haven&apos;t added any friends yet.
+                </Text>
+                <Primary
+                  title="Find Friends"
+                  onPress={() => {
+                    setSheet('');
+                    setTab('people');
+                  }}
                 />
-              ))}
-            </ScrollView>
+              </View>
+            ) : (
+              <ScrollView className="max-h-72">
+                {Object.values(CONTACTS).map((p) => (
+                  <Row
+                    key={p.id}
+                    left={
+                      <Avatar
+                        initials={p.initials}
+                        colors={p.colors}
+                        uri={p.photo}
+                        isGroup={p.isGroup}
+                        size={38}
+                        showOnline={!p.isGroup && p.online}
+                      />
+                    }
+                    title={p.name}
+                    sub={p.about}
+                    onPress={() => openChat(p.id)}
+                  />
+                ))}
+              </ScrollView>
+            )}
           </>
         ) : sheet === 'Notifications' ? (
           <>
             <Text className="text-lg font-bold text-[#18183B]">Notifications</Text>
+            <Text className="text-xs text-slate-500 -mt-1">{pushStatusLabel}</Text>
             <Row
               title="Message notifications"
               sub="Show alerts for new messages"
@@ -1114,6 +1355,19 @@ function Main() {
                   thumbColor={prefs.callRingtone ? '#5B4BFF' : '#F8FAFC'}
                 />
               }
+            />
+            <Primary
+              title="Send Test Notification"
+              onPress={async () => {
+                await api.refreshPushToken();
+                const ok = await sendTestNotification();
+                if (!ok) {
+                  Alert.alert(
+                    'Notifications Disabled',
+                    'Please allow notifications for SSE Connect in your phone Settings.'
+                  );
+                }
+              }}
             />
           </>
         ) : sheet === 'Privacy' ? (
@@ -1172,7 +1426,7 @@ function Main() {
           <>
             <Text className="text-lg font-bold text-[#18183B]">Help & Support</Text>
             <Text className="text-slate-600 leading-5">
-              SSE Connect v1.1.0 · Package: sse.world.connect
+              SSE Connect v1.1.1 · Package: sse.world.connect
             </Text>
             <Text className="text-slate-500 text-sm leading-5">
               Need help with your account or want to report a bug? Reach out through the SSE World support portal.
