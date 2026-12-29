@@ -25,15 +25,7 @@
     "icon": "./assets/icon.png",
     "plugins": [
       "@config-plugins/react-native-webrtc",
-      "expo-notifications",
-      "expo-media-library",
-      [
-        "react-native-nitro-screen-recorder",
-        {
-          "enableCameraPermission": false,
-          "enableMicrophonePermission": true
-        }
-      ]
+      "expo-notifications"
     ]
   }
 }

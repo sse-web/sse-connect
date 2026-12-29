@@ -2,6 +2,7 @@ import { MongoClient, ObjectId } from "mongodb";
 
 export const id = "chatly";
 export const namespace = "/chat";
+const CALLS_ENABLED = false; // calls are suspended
 export const requireAuth = false; // verified below with the SSE access token
 
 export function register(nsp, { env = process.env } = {}) {
@@ -87,6 +88,7 @@ export function register(nsp, { env = process.env } = {}) {
 
     // calls: the server only passes messages; audio and video go between phones
     on("call", async ({ to, data }) => {
+      if (!CALLS_ENABLED) throw new Error("Calls are turned off for now");
       await known(to);
       const online = nsp.adapter.rooms.has(`user:${to}`);
       if (data?.type === "invite") {
@@ -112,10 +114,23 @@ export function register(nsp, { env = process.env } = {}) {
     on("push:unregister", async ({ token }) => {
       await users.updateOne({ _id: me }, { $pull: { pushTokens: String(token) } });
     });
+    // Cloudflare TURN: short-lived credentials, so the API token stays on the server
     on("call:ice", async () => {
-      const servers = [{ urls: "stun:stun.l.google.com:19302" }];
-      if (env.TURN_URL) servers.push({ urls: env.TURN_URL.split(","), username: env.TURN_USERNAME, credential: env.TURN_CREDENTIAL });
-      return servers;
+      const fallback = [{ urls: "stun:stun.cloudflare.com:3478" }];
+      if (!env.TURN_KEY_ID || !env.TURN_API_TOKEN) return fallback;
+      try {
+        const res = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${env.TURN_API_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ ttl: 14400 }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!res.ok) throw new Error(`status ${res.status}`);
+        return (await res.json()).iceServers;
+      } catch (e) {
+        console.warn("[connect] TURN credentials failed:", e.message);
+        return fallback;
+      }
     });
 
     on("story:post", async ({ image }) => {

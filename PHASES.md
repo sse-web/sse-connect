@@ -1,4 +1,5 @@
 # Phases
+Calls and call recording are suspended (CALLS_ENABLED = false).
 1. Stories, voice and video calls (built, needs device testing)
 2. Friend requests, blocking, story privacy (built, needs device testing)
 3. Voice messages and files (built, needs device testing)

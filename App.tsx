@@ -32,6 +32,7 @@ import {
 import { useCalls, CallScreen } from './src/calls';
 import { Stories } from './src/Stories';
 import { Friends } from './src/Friends';
+import { CALLS_ENABLED } from './src/config';
 import { Onboarding } from './src/Onboarding';
 import { useBackend, toContact } from './src/useBackend';
 import type {
@@ -462,7 +463,7 @@ function Main() {
   } else if (screen === 'home') {
     const tabItems: readonly [HomeTab, string, LucideIcon][] = [
       ['chats', 'Chats', I.MessageCircle],
-      ['calls', 'Calls', I.Phone],
+      ...(CALLS_ENABLED ? [['calls', 'Calls', I.Phone] as const] : []),
       ['people', 'People', I.Users],
       ['settings', 'Settings', I.Settings],
     ];
@@ -672,8 +673,8 @@ function Main() {
               <Text className="text-xs text-emerald-500">{c.status}</Text>
             </View>
           </Pressable>
-          {!c.isGroup && <Btn icon={I.Phone} label="Voice call" onPress={() => startCall(id, false)} />}
-          <Btn icon={I.Video} label="Video call" onPress={() => startCall(id, true)} />
+          {CALLS_ENABLED && !c.isGroup && <Btn icon={I.Phone} label="Voice call" onPress={() => startCall(id, false)} />}
+          {CALLS_ENABLED && <Btn icon={I.Video} label="Video call" onPress={() => startCall(id, true)} />}
           <Btn icon={I.MoreVertical} label="Media and files" onPress={() => navigateWithBack('media')} />
         </View>
 
