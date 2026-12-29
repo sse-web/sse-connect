@@ -14,6 +14,7 @@ export function register(nsp, { env = process.env } = {}) {
   stories.createIndex({ createdAt: 1 }, { expireAfterSeconds: 86_400 }).catch(console.error);
   const friends = db.collection("friends");
   friends.createIndex({ users: 1 }).catch(console.error);
+  const groups = db.collection("groups");
   const pairOf = (a, b) => JSON.stringify([a, b].sort());
 
   nsp.use(async (socket, next) => {
@@ -131,13 +132,47 @@ export function register(nsp, { env = process.env } = {}) {
       changed(to);
     });
 
-    on("sync", async () => ({
+    // a chat is either a friend or a group you belong to
+    const target = async (to) => {
+      if (String(to).startsWith("g:")) {
+        const g = await groups.findOne({ _id: String(to), members: me });
+        if (!g) throw new Error("You are not in this group");
+        return { pair: g._id, rooms: g.members.map((u) => `user:${u}`) };
+      }
+      await known(to);
+      return { pair: pairOf(me, to), rooms: [`user:${to}`, `user:${me}`] };
+    };
+    on("group:create", async ({ name, members }) => {
+      const title = String(name || "").trim().slice(0, 50);
+      const mine = await friendIds();
+      const chosen = [...new Set(Array.isArray(members) ? members : [])].filter((u) => mine.includes(u));
+      if (!title || !chosen.length || chosen.length > 19) throw new Error("Add a name and 1 to 19 friends");
+      await groups.insertOne({ _id: `g:${new ObjectId()}`, name: title, members: [me, ...chosen] });
+      nsp.to([me, ...chosen].map((u) => `user:${u}`)).emit("friend:changed");
+    });
+    on("group:leave", async ({ id }) => {
+      const g = await groups.findOne({ _id: String(id), members: me });
+      if (!g) return;
+      await groups.updateOne({ _id: g._id }, { $pull: { members: me } });
+      nsp.to(g.members.map((u) => `user:${u}`)).emit("friend:changed");
+    });
+    on("message:get", async ({ id }) => {
+      const msg = await messages.findOne({ _id: new ObjectId(String(id)) });
+      if (!msg) return null;
+      const allowed = msg.to.startsWith("g:") ? await groups.findOne({ _id: msg.to, members: me }) : msg.from === me || msg.to === me;
+      return allowed ? msg.blob : null;
+    });
+
+    on("sync", async () => {
+      const mine = await groups.find({ members: me }).toArray();
+      return {
+      groups: mine,
       me: await users.findOne({ _id: me }),
       users: await users.find({ _id: { $in: await friendIds() } }, { projection: { name: 1, about: 1, picture: 1 } }).limit(500).toArray(),
       chats: await messages.aggregate([
-        { $match: { $or: [{ from: me }, { to: me }] } },
+        { $match: { $or: [{ to: me }, { from: me, to: { $not: /^g:/ } }, { to: { $in: mine.map((g) => g._id) } }] } },
         { $addFields: { hasImage: { $gt: ["$image", null] } } },
-        { $project: { image: 0 } },
+        { $project: { image: 0, blob: 0 } },
         { $sort: { _id: -1 } },
         { $group: {
           _id: "$pair",
@@ -146,26 +181,33 @@ export function register(nsp, { env = process.env } = {}) {
         } },
       ], { allowDiskUse: true }).toArray(),
       calls: await calls.find({ owner: me }).sort({ _id: -1 }).limit(50).toArray(),
-    }));
+    };
+    });
 
     on("history", async ({ peer }) => {
-      await known(peer);
-      await messages.updateMany({ pair: pairOf(me, peer), to: me }, { $set: { read: true } });
-      return (await messages.find({ pair: pairOf(me, peer) }).sort({ _id: -1 }).limit(30).toArray()).reverse();
+      const { pair } = await target(peer);
+      await messages.updateMany({ pair, to: me }, { $set: { read: true } });
+      return (await messages.find({ pair }, { projection: { blob: 0 } }).sort({ _id: -1 }).limit(30).toArray()).reverse();
     });
 
     on("read", async ({ peer }) => {
       await messages.updateMany({ pair: pairOf(me, String(peer)), to: me }, { $set: { read: true } });
     });
 
-    on("message:send", async ({ to, text, image }) => {
-      await known(to);
-      const msg = { _id: new ObjectId(), pair: pairOf(me, to), from: me, to, at: Date.now(), read: false };
-      if (typeof image === "string" && image.startsWith("data:image/") && image.length <= 900_000) msg.image = image;
+    on("message:send", async ({ to, text, image, audio, duration, file, fileName, fileSize }) => {
+      const { pair, rooms } = await target(to);
+      const sender = await users.findOne({ _id: me }, { projection: { name: 1 } });
+      const msg = { _id: new ObjectId(), pair, from: me, fromName: sender?.name, to, at: Date.now(), read: false };
+      const blob = audio || file;
+      if (typeof blob === "string" && blob.length <= 700_000) {
+        Object.assign(msg, audio
+          ? { kind: "voice", duration: String(duration).slice(0, 8) }
+          : { kind: "file", fileName: String(fileName).slice(0, 100), fileSize: String(fileSize).slice(0, 12) });
+      } else if (typeof image === "string" && image.startsWith("data:image/") && image.length <= 900_000) msg.image = image;
       else if (typeof text === "string" && text.trim()) msg.text = text.trim().slice(0, 4000);
       else throw new Error("Empty or too large");
-      await messages.insertOne(msg);
-      nsp.to(`user:${to}`).to(`user:${me}`).emit("message:new", msg);
+      await messages.insertOne(blob ? { ...msg, blob } : msg);
+      nsp.to(rooms).emit("message:new", msg);
     });
 
     on("profile:get", async ({ peer }) => (await users.findOne({ _id: await known(peer) }))?.banner || null);

@@ -707,18 +707,18 @@ function Main() {
                     <Image source={m.src} className="w-56 h-36 rounded-xl" resizeMode="cover" />
                   </Pressable>
                 ) : m.type === 'voice' ? (
-                  <View className="flex-row items-center gap-2">
+                  <Pressable onPress={() => api.openAttachment(m.id, 'voice', m.fileName)} className="flex-row items-center gap-2">
                     <I.Play size={15} color={mine && !isMintTheme ? '#FFFFFF' : '#5B4BFF'} />
                     <Text className={bodyColor}>Voice message · {m.duration ?? '0:05'}</Text>
-                  </View>
+                  </Pressable>
                 ) : m.type === 'file' ? (
-                  <View className="flex-row items-center gap-2">
+                  <Pressable onPress={() => api.openAttachment(m.id, 'file', m.fileName)} className="flex-row items-center gap-2">
                     <I.FileText size={16} color={mine && !isMintTheme ? '#FFFFFF' : '#5B4BFF'} />
                     <Text className={bodyColor}>
                       {m.fileName ?? 'Attachment'}
                       {m.fileSize ? ` (${m.fileSize})` : ''}
                     </Text>
-                  </View>
+                  </Pressable>
                 ) : (
                   <Text className={bodyColor}>{m.text}</Text>
                 )}

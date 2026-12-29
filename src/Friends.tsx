@@ -15,6 +15,14 @@ export function Friends({ api, onChat }: { api: ReturnType<typeof useBackend>; o
   useEffect(() => { if (api.online) load(); }, [api.online]);
   useEffect(() => api.listen((event) => { if (event === 'friend:changed') load(); }), []);
 
+  const [group, setGroup] = useState<string | null>(null); // name while creating
+  const [picked, setPicked] = useState<string[]>([]);
+  const groups = Object.values(api.contacts).filter((c) => c.isGroup);
+  const create = async () => {
+    await api.request('group:create', { name: group, members: picked });
+    setGroup(null); setPicked([]);
+  };
+
   const search = async () => {
     if (q.trim().length < 2) return Alert.alert('Find friends', 'Type at least 2 letters of their name.');
     const d: Person[] | null = await api.request('friend:search', { q: q.trim() });
@@ -54,6 +62,27 @@ export function Friends({ api, onChat }: { api: ReturnType<typeof useBackend>; o
       <View className="mx-5 flex-row items-center gap-2">
         <TextInput value={q} onChangeText={setQ} onSubmitEditing={search} placeholder="Find people by name" placeholderTextColor="#94a3b8" className="flex-1 rounded-full bg-slate-100 px-4 py-2.5 text-slate-800" />
         <Button title="Search" onPress={search} />
+      </View>
+      <View className="gap-2 px-5 pt-3">
+        {group === null ? <Button title="New group" onPress={() => setGroup('')} /> : (
+          <>
+            <TextInput value={group} onChangeText={setGroup} placeholder="Group name" placeholderTextColor="#94a3b8" className="rounded-xl border border-slate-200 p-3 text-slate-800" />
+            {lists.friends.map((p) => (
+              <Pressable key={p._id} onPress={() => setPicked((l) => (l.includes(p._id) ? l.filter((x) => x !== p._id) : [...l, p._id]))} className="py-1">
+                <Text className="text-slate-800">{picked.includes(p._id) ? '☑' : '☐'}  {p.name}</Text>
+              </Pressable>
+            ))}
+            <Button title="Create group" onPress={create} />
+            <Button soft title="Cancel" onPress={() => setGroup(null)} />
+          </>
+        )}
+        {groups.map((g) => (
+          <View key={g.id} className="flex-row items-center gap-2">
+            <Text className="flex-1 font-semibold text-slate-900">{g.name}</Text>
+            <Button title="Chat" onPress={() => onChat(g.id)} />
+            <Button soft title="Leave" onPress={() => api.request('group:leave', { id: g.id })} />
+          </View>
+        ))}
       </View>
       {section('SEARCH RESULTS', found, (p) => <Button title="Add friend" onPress={() => act('friend:request', p._id)} />)}
       {section('REQUESTS', lists.incoming, (p) => <><Button title="Accept" onPress={() => act('friend:accept', p._id)} /><Button soft title="Decline" onPress={() => act('friend:remove', p._id)} /></>)}

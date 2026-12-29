@@ -57,6 +57,7 @@ export function useCalls(api: Api) {
 
   const start = async (peer: string, video: boolean) => {
     if (ref.current || api.contacts[peer] === undefined) return;
+    if (api.contacts[peer].isGroup) return Alert.alert('SSE Connect', 'Group calls are not available yet.');
     if (!api.online) return Alert.alert('SSE Connect', 'You are offline.');
     const c: Call = { peer, video, status: 'calling', outgoing: true };
     seconds.current = 0; setSec(0); update(c);
