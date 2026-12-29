@@ -14,6 +14,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     env:
+      EXPO_PUBLIC_EAS_PROJECT_ID: ${{ vars.EXPO_PUBLIC_EAS_PROJECT_ID }}
       EXPO_PUBLIC_CLIENT_ID: ${{ vars.EXPO_PUBLIC_CLIENT_ID }}
       EXPO_PUBLIC_SOCKET_URL: ${{ vars.EXPO_PUBLIC_SOCKET_URL }}
 
@@ -55,6 +56,17 @@ jobs:
 
       - name: TypeScript check
         run: npm run typecheck
+
+      - name: Add Firebase config for notifications
+        env:
+          GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES" ]; then
+            echo "::warning::GOOGLE_SERVICES_JSON is not set, so notifications will be off"
+            exit 0
+          fi
+          printf '%s' "$GOOGLE_SERVICES" > google-services.json
+          node -e "const fs=require('fs'),c=JSON.parse(fs.readFileSync('app.json'));c.expo.android.googleServicesFile='./google-services.json';fs.writeFileSync('app.json',JSON.stringify(c,null,2))"
 
       - name: Generate native Android project (Expo Prebuild)
         run: npx expo prebuild --platform android --clean --non-interactive

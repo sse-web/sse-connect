@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, AppState } from 'react-native';
+import { getPushToken } from './push';
 import * as Auth from 'expo-auth-session';
 import * as Web from 'expo-web-browser';
 import * as Secure from 'expo-secure-store';
@@ -7,6 +8,7 @@ import * as FileSystem from 'expo-file-system';
 import * as Picker from 'expo-image-picker';
 import { io, Socket } from 'socket.io-client';
 import { CLIENT_ID, ISSUER, REDIRECT, SOCKET_URL } from './config';
+import { openBlob, pickFile, recordVoice } from './attachments';
 import { INITIAL_SETTINGS } from './data';
 import type { CallLog, ChatThread, Contact, Message, SettingsPrefs } from './types';
 
@@ -33,18 +35,22 @@ export function useBackend() {
   const token = useRef<Auth.TokenResponse | null>(null);
   const active = useRef('');
   const myId = useRef('');
+  const pushToken = useRef<string | null>(null);
   const [online, setOnline] = useState(false);
   const listeners = useRef(new Set<(event: string, data: any) => void>());
   const stale = useRef(false); // token refresh failed for network reasons
   const [request, response, prompt] = Auth.useAuthRequest(
     { clientId: CLIENT_ID, redirectUri: REDIRECT, scopes: ['openid', 'profile', 'email', 'offline_access'] }, discovery);
 
+  const label = (m: any) => (m.image || m.hasImage ? '📷 Photo' : m.kind === 'voice' ? '🎤 Voice message' : m.kind === 'file' ? `📄 ${m.fileName}` : m.text);
+  const peerOf = (m: any): string => (m.to.startsWith('g:') || m.from === myId.current ? m.to : m.from);
   const toMessage = (m: any): Message => ({
+    sender: m.fromName,
     id: m._id, from: m.from === myId.current ? 'me' : 'them', time: clock(m.at),
-    ...(m.image ? { type: 'image', src: { uri: m.image } } : m.hasImage ? { type: 'image' } : { type: 'text', text: m.text }),
+    ...(m.image ? { type: 'image', src: { uri: m.image } } : m.hasImage ? { type: 'image' } : m.kind ? { type: m.kind, duration: m.duration, fileName: m.fileName, fileSize: m.fileSize } : { type: 'text', text: m.text }),
   });
   const thread = (peer: string, m: any, unread: number): ChatThread => ({
-    id: peer, preview: m.image || m.hasImage ? '📷 Photo' : m.text, time: clock(m.at), unread, messages: [toMessage(m)],
+    id: peer, preview: label(m), time: clock(m.at), unread, messages: [toMessage(m)],
   });
 
   const call = async (event: string, body: object = {}, quiet = false) => {
@@ -65,10 +71,13 @@ export function useBackend() {
     if (!d) return;
     myId.current = d.me._id;
     const people = Object.fromEntries(d.users.map((u: any) => [u._id, toContact(u)]));
+    for (const g of d.groups) {
+      people[g._id] = { ...toContact(g), isGroup: true, status: `${g.members.length} members`, about: 'Group' };
+    }
     setContacts(people);
     setMe(d.me);
     setChats((old) => d.chats
-      .map((c: any) => ({ peer: c.last.from === myId.current ? c.last.to : c.last.from, ...c }))
+      .map((c: any) => ({ peer: peerOf(c.last), ...c }))
       .filter((c: any) => people[c.peer])
       .sort((a: any, b: any) => b.last.at - a.last.at)
       .map((c: any) => {
@@ -77,7 +86,10 @@ export function useBackend() {
         const saved = old.find((x) => x.id === c.peer)?.messages ?? [];
         next.messages = saved.some((m) => m.id === c.last._id) ? saved : [...saved, ...next.messages];
         return next;
-      }));
+      })
+      .concat(d.groups
+        .filter((g: any) => !d.chats.some((c: any) => c._id === g._id))
+        .map((g: any) => ({ id: g._id, preview: 'New group', time: '', unread: 0, messages: [] }))));
     setCallLogs(d.calls.filter((l: any) => people[l.peer]).map((l: any) => ({
       id: l._id, contactId: l.peer, direction: 'Outgoing', video: l.video, duration: l.duration,
       time: new Date(l.at).toLocaleDateString() + ', ' + clock(l.at),
@@ -99,12 +111,18 @@ export function useBackend() {
         } catch (e) {
           stale.current = !(e instanceof Auth.TokenError);
         }
-        cb({ accessToken: token.current?.accessToken });
+        cb({ accessToken: token.current?.accessToken, active: AppState.currentState === 'active' });
       },
     });
     socket.current = s;
     s.onAny((event, data) => listeners.current.forEach((fn) => fn(event, data)));
-    s.on('connect', () => { setOnline(true); sync(); });
+    s.on('connect', async () => {
+      setOnline(true);
+      sync();
+      s.emit('presence', AppState.currentState === 'active');
+      pushToken.current = await getPushToken();
+      if (pushToken.current) call('push:register', { token: pushToken.current }, true);
+    });
     s.on('disconnect', () => setOnline(false));
     s.on('connect_error', (e) => {
       setOnline(false);
@@ -115,8 +133,9 @@ export function useBackend() {
         setTimeout(() => { if (socket.current === s) s.connect(); }, 10000);
       }
     });
+    s.on('friend:changed', () => sync());
     s.on('message:new', (m) => {
-      const peer = m.from === myId.current ? m.to : m.from;
+      const peer = peerOf(m);
       const viewing = active.current === peer;
       setContacts((c) => { if (!c[peer]) sync(); return c; });
       setChats((list) => {
@@ -138,6 +157,7 @@ export function useBackend() {
   };
 
   const logout = async () => {
+    if (pushToken.current) await call('push:unregister', { token: pushToken.current }, true);
     socket.current?.disconnect();
     token.current = null; active.current = '';
     await Secure.deleteItemAsync('token');
@@ -178,12 +198,24 @@ export function useBackend() {
       .catch(() => { setSigningIn(false); Alert.alert('SSE Connect', 'Login failed. Try again.'); });
   }, [response]);
 
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => { socket.current?.emit('presence', state === 'active'); });
+    return () => sub.remove();
+  }, []);
+
   const send = async (to: string, extra: Partial<Message>) => {
     if (extra.type === 'image') {
       const r = await Picker.launchImageLibraryAsync({ base64: true, quality: 0.2 });
       if (!r.canceled) await call('message:send', { to, image: `data:image/jpeg;base64,${r.assets[0].base64}` });
+    } else if (extra.type === 'voice' || extra.type === 'file') {
+      const body = extra.type === 'voice' ? await recordVoice() : await pickFile();
+      if (body) await call('message:send', { to, ...body });
     } else if (extra.text) await call('message:send', { to, text: extra.text });
-    else Alert.alert('Coming soon', 'Voice messages and files are not connected yet.');
+  };
+
+  const openAttachment = async (id: string, kind: string, name?: string) => {
+    const data = await call('message:get', { id });
+    if (data) openBlob(data, kind, name).catch(() => Alert.alert('SSE Connect', 'Could not open this.'));
   };
 
   return {
@@ -203,6 +235,7 @@ export function useBackend() {
     },
     saveProfile: (about: string, prefs: SettingsPrefs) => call('profile:save', { about, prefs }, true),
     online,
+    openAttachment,
     request: call,
     listen: (fn: (event: string, data: any) => void) => {
       listeners.current.add(fn);

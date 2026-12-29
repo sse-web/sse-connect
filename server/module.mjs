@@ -2,6 +2,7 @@ import { MongoClient, ObjectId } from "mongodb";
 
 export const id = "chatly";
 export const namespace = "/chat";
+const CALLS_ENABLED = false; // calls are suspended
 export const requireAuth = false; // verified below with the SSE access token
 
 export function register(nsp, { env = process.env } = {}) {
@@ -12,6 +13,36 @@ export function register(nsp, { env = process.env } = {}) {
   messages.createIndex({ pair: 1, _id: -1 }).catch(console.error);
   const stories = db.collection("stories");
   stories.createIndex({ createdAt: 1 }, { expireAfterSeconds: 86_400 }).catch(console.error);
+  const friends = db.collection("friends");
+  friends.createIndex({ users: 1 }).catch(console.error);
+  const groups = db.collection("groups");
+  const pending = new Map(); // calls waiting for a closed app, by callee
+  const isWatching = async (user) => (await nsp.in(`user:${user}`).fetchSockets()).some((s) => s.data.active !== false);
+
+  // Notifies people who do not have the app on screen, through Expo's push service
+  async function notify(ids, title, body, channel) {
+    let sent = false;
+    for (const user of ids) {
+      if (await isWatching(user)) continue;
+      const tokens = (await users.findOne({ _id: user }))?.pushTokens || [];
+      for (const token of tokens.filter((t) => /^Expo(nent)?PushToken\[/.test(t))) {
+        const res = await fetch("https://exp.host/--/api/v2/push/send", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(env.EXPO_ACCESS_TOKEN && { Authorization: `Bearer ${env.EXPO_ACCESS_TOKEN}` }),
+          },
+          body: JSON.stringify({ to: token, title, body, channelId: channel, sound: "default", priority: "high", ttl: channel === "calls" ? 45 : 86400 }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        const ticket = (await res.json().catch(() => ({}))).data;
+        if (ticket?.status === "ok") sent = true;
+        else if (ticket?.details?.error === "DeviceNotRegistered") await users.updateOne({ _id: user }, { $pull: { pushTokens: token } });
+        else console.warn("[connect] push failed", res.status, ticket?.message);
+      }
+    }
+    return sent;
+  }
   const pairOf = (a, b) => JSON.stringify([a, b].sort());
 
   nsp.use(async (socket, next) => {
@@ -35,6 +66,10 @@ export function register(nsp, { env = process.env } = {}) {
   nsp.on("connection", (socket) => {
     const me = socket.data.user.id;
     socket.join(`user:${me}`);
+    socket.data.active = socket.handshake.auth?.active !== false;
+    socket.on("presence", (active) => { socket.data.active = active === true; });
+    const waiting = pending.get(me);
+    if (waiting && waiting.until > Date.now()) socket.emit("call", { from: waiting.from, data: waiting.data });
 
     const on = (event, fn) =>
       socket.on(event, async (p, ack) => {
@@ -47,23 +82,55 @@ export function register(nsp, { env = process.env } = {}) {
         }
       });
     const known = async (to) => {
-      if (typeof to !== "string" || to === me || !(await users.findOne({ _id: to }))) throw new Error("Unknown user");
+      if (typeof to !== "string" || to === me || !(await friends.findOne({ _id: pairOf(me, to), status: "accepted" }))) throw new Error("You are not friends");
       return to;
     };
 
     // calls: the server only passes messages; audio and video go between phones
     on("call", async ({ to, data }) => {
+      if (!CALLS_ENABLED) throw new Error("Calls are turned off for now");
       await known(to);
-      if (!nsp.adapter.rooms.has(`user:${to}`)) {
-        if (data?.type === "invite") throw new Error("They are not online right now");
-        return;
+      const online = nsp.adapter.rooms.has(`user:${to}`);
+      if (data?.type === "invite") {
+        const invite = { from: me, data, until: Date.now() + 45_000 };
+        pending.set(to, invite);
+        const name = (await users.findOne({ _id: me }))?.name || "SSE Connect";
+        const pushed = await notify([to], name, `Incoming ${data.video ? "video" : "voice"} call. Tap to answer.`, "calls").catch(() => false);
+        if (!online && !pushed) {
+          pending.delete(to);
+          throw new Error("They are not online right now");
+        }
+      } else if (data?.type === "end" || data?.type === "accept") {
+        for (const user of [to, me]) if ([me, to].includes(pending.get(user)?.from)) pending.delete(user);
       }
       nsp.to(`user:${to}`).emit("call", { from: me, data });
     });
+
+    on("push:register", async ({ token }) => {
+      if (typeof token !== "string" || token.length > 500) return;
+      await users.updateMany({ pushTokens: token }, { $pull: { pushTokens: token } });
+      await users.updateOne({ _id: me }, { $push: { pushTokens: { $each: [token], $slice: -5 } } });
+    });
+    on("push:unregister", async ({ token }) => {
+      await users.updateOne({ _id: me }, { $pull: { pushTokens: String(token) } });
+    });
+    // Cloudflare TURN: short-lived credentials, so the API token stays on the server
     on("call:ice", async () => {
-      const servers = [{ urls: "stun:stun.l.google.com:19302" }];
-      if (env.TURN_URL) servers.push({ urls: env.TURN_URL.split(","), username: env.TURN_USERNAME, credential: env.TURN_CREDENTIAL });
-      return servers;
+      const fallback = [{ urls: "stun:stun.cloudflare.com:3478" }];
+      if (!env.TURN_KEY_ID || !env.TURN_API_TOKEN) return fallback;
+      try {
+        const res = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${env.TURN_API_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ ttl: 14400 }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!res.ok) throw new Error(`status ${res.status}`);
+        return (await res.json()).iceServers;
+      } catch (e) {
+        console.warn("[connect] TURN credentials failed:", e.message);
+        return fallback;
+      }
     });
 
     on("story:post", async ({ image }) => {
@@ -72,22 +139,104 @@ export function register(nsp, { env = process.env } = {}) {
       nsp.emit("story:changed");
     });
     on("story:list", async () => stories
-      .find({ createdAt: { $gt: new Date(Date.now() - 86_400_000) } }, { projection: { author: 1 } })
+      .find({ author: { $in: [me, ...(await friendIds())] }, createdAt: { $gt: new Date(Date.now() - 86_400_000) } }, { projection: { author: 1 } })
       .sort({ _id: -1 }).limit(100).toArray());
     on("story:get", async ({ id }) =>
-      (await stories.findOne({ _id: new ObjectId(String(id)), createdAt: { $gt: new Date(Date.now() - 86_400_000) } }))?.image || null);
+      (await stories.findOne({ _id: new ObjectId(String(id)), author: { $in: [me, ...(await friendIds())] }, createdAt: { $gt: new Date(Date.now() - 86_400_000) } }))?.image || null);
     on("story:delete", async ({ id }) => {
       await stories.deleteOne({ _id: new ObjectId(String(id)), author: me });
       nsp.emit("story:changed");
     });
 
-    on("sync", async () => ({
-      me: await users.findOne({ _id: me }),
-      users: await users.find({ _id: { $ne: me } }, { projection: { name: 1, about: 1, picture: 1 } }).limit(500).toArray(),
+    const person = { projection: { name: 1, picture: 1, about: 1 } };
+    const friendIds = async () => (await friends.find({ users: me, status: "accepted" }).toArray()).map((f) => f.users.find((u) => u !== me));
+    const changed = (other) => nsp.to(`user:${me}`).to(`user:${other}`).emit("friend:changed");
+
+    on("friend:list", async () => {
+      const rows = await friends.find({ users: me }).toArray();
+      const pick = async (test) => users.find({ _id: { $in: rows.filter(test).map((f) => f.users.find((u) => u !== me)) } }, person).toArray();
+      return {
+        friends: await pick((f) => f.status === "accepted"),
+        incoming: await pick((f) => f.status === "pending" && f.by !== me),
+        outgoing: await pick((f) => f.status === "pending" && f.by === me),
+        blocked: await pick((f) => f.status === "blocked" && f.by === me),
+      };
+    });
+    on("friend:search", async ({ q }) => {
+      const text = String(q || "").trim().slice(0, 50);
+      if (text.length < 2) return [];
+      const linked = (await friends.find({ users: me }).toArray()).flatMap((f) => f.users);
+      const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return users.find({ _id: { $nin: [me, ...linked] }, name: { $regex: escaped, $options: "i" } }, person).limit(10).toArray();
+    });
+    on("friend:request", async ({ to }) => {
+      if (to === me || !(await users.findOne({ _id: String(to) }))) throw new Error("Unknown user");
+      await friends.updateOne({ _id: pairOf(me, to) }, { $setOnInsert: { users: [me, to], status: "pending", by: me } }, { upsert: true });
+      changed(to);
+    });
+    on("friend:accept", async ({ to }) => {
+      await friends.updateOne({ _id: pairOf(me, String(to)), status: "pending", by: { $ne: me } }, { $set: { status: "accepted" } });
+      changed(to);
+    });
+    on("friend:remove", async ({ to }) => {
+      await friends.deleteOne({ _id: pairOf(me, String(to)), status: { $ne: "blocked" } });
+      changed(to);
+    });
+    on("friend:block", async ({ to }) => {
+      if (to === me || !(await users.findOne({ _id: String(to) }))) throw new Error("Unknown user");
+      // an existing block by the other person stays theirs
+      const id = pairOf(me, to);
+      if ((await friends.findOne({ _id: id }))?.status !== "blocked") {
+        await friends.updateOne({ _id: id }, { $set: { users: [me, to], status: "blocked", by: me } }, { upsert: true });
+      }
+      changed(to);
+    });
+    on("friend:unblock", async ({ to }) => {
+      await friends.deleteOne({ _id: pairOf(me, String(to)), status: "blocked", by: me });
+      changed(to);
+    });
+
+    // a chat is either a friend or a group you belong to
+    const target = async (to) => {
+      if (String(to).startsWith("g:")) {
+        const g = await groups.findOne({ _id: String(to), members: me });
+        if (!g) throw new Error("You are not in this group");
+        return { pair: g._id, rooms: g.members.map((u) => `user:${u}`) };
+      }
+      await known(to);
+      return { pair: pairOf(me, to), rooms: [`user:${to}`, `user:${me}`] };
+    };
+    on("group:create", async ({ name, members }) => {
+      const title = String(name || "").trim().slice(0, 50);
+      const mine = await friendIds();
+      const chosen = [...new Set(Array.isArray(members) ? members : [])].filter((u) => mine.includes(u));
+      if (!title || !chosen.length || chosen.length > 19) throw new Error("Add a name and 1 to 19 friends");
+      await groups.insertOne({ _id: `g:${new ObjectId()}`, name: title, members: [me, ...chosen] });
+      nsp.to([me, ...chosen].map((u) => `user:${u}`)).emit("friend:changed");
+    });
+    on("group:leave", async ({ id }) => {
+      const g = await groups.findOne({ _id: String(id), members: me });
+      if (!g) return;
+      await groups.updateOne({ _id: g._id }, { $pull: { members: me } });
+      nsp.to(g.members.map((u) => `user:${u}`)).emit("friend:changed");
+    });
+    on("message:get", async ({ id }) => {
+      const msg = await messages.findOne({ _id: new ObjectId(String(id)) });
+      if (!msg) return null;
+      const allowed = msg.to.startsWith("g:") ? await groups.findOne({ _id: msg.to, members: me }) : msg.from === me || msg.to === me;
+      return allowed ? msg.blob : null;
+    });
+
+    on("sync", async () => {
+      const mine = await groups.find({ members: me }).toArray();
+      return {
+      groups: mine,
+      me: await users.findOne({ _id: me }, { projection: { pushTokens: 0 } }),
+      users: await users.find({ _id: { $in: await friendIds() } }, { projection: { name: 1, about: 1, picture: 1 } }).limit(500).toArray(),
       chats: await messages.aggregate([
-        { $match: { $or: [{ from: me }, { to: me }] } },
+        { $match: { $or: [{ to: me }, { from: me, to: { $not: /^g:/ } }, { to: { $in: mine.map((g) => g._id) } }] } },
         { $addFields: { hasImage: { $gt: ["$image", null] } } },
-        { $project: { image: 0 } },
+        { $project: { image: 0, blob: 0 } },
         { $sort: { _id: -1 } },
         { $group: {
           _id: "$pair",
@@ -96,26 +245,35 @@ export function register(nsp, { env = process.env } = {}) {
         } },
       ], { allowDiskUse: true }).toArray(),
       calls: await calls.find({ owner: me }).sort({ _id: -1 }).limit(50).toArray(),
-    }));
+    };
+    });
 
     on("history", async ({ peer }) => {
-      await known(peer);
-      await messages.updateMany({ pair: pairOf(me, peer), to: me }, { $set: { read: true } });
-      return (await messages.find({ pair: pairOf(me, peer) }).sort({ _id: -1 }).limit(30).toArray()).reverse();
+      const { pair } = await target(peer);
+      await messages.updateMany({ pair, to: me }, { $set: { read: true } });
+      return (await messages.find({ pair }, { projection: { blob: 0 } }).sort({ _id: -1 }).limit(30).toArray()).reverse();
     });
 
     on("read", async ({ peer }) => {
       await messages.updateMany({ pair: pairOf(me, String(peer)), to: me }, { $set: { read: true } });
     });
 
-    on("message:send", async ({ to, text, image }) => {
-      await known(to);
-      const msg = { _id: new ObjectId(), pair: pairOf(me, to), from: me, to, at: Date.now(), read: false };
-      if (typeof image === "string" && image.startsWith("data:image/") && image.length <= 900_000) msg.image = image;
+    on("message:send", async ({ to, text, image, audio, duration, file, fileName, fileSize }) => {
+      const { pair, rooms } = await target(to);
+      const sender = await users.findOne({ _id: me }, { projection: { name: 1 } });
+      const msg = { _id: new ObjectId(), pair, from: me, fromName: sender?.name, to, at: Date.now(), read: false };
+      const blob = audio || file;
+      if (typeof blob === "string" && blob.length <= 700_000) {
+        Object.assign(msg, audio
+          ? { kind: "voice", duration: String(duration).slice(0, 8) }
+          : { kind: "file", fileName: String(fileName).slice(0, 100), fileSize: String(fileSize).slice(0, 12) });
+      } else if (typeof image === "string" && image.startsWith("data:image/") && image.length <= 900_000) msg.image = image;
       else if (typeof text === "string" && text.trim()) msg.text = text.trim().slice(0, 4000);
       else throw new Error("Empty or too large");
-      await messages.insertOne(msg);
-      nsp.to(`user:${to}`).to(`user:${me}`).emit("message:new", msg);
+      await messages.insertOne(blob ? { ...msg, blob } : msg);
+      nsp.to(rooms).emit("message:new", msg);
+      const others = rooms.map((r) => r.slice(5)).filter((u) => u !== me);
+      notify(others, sender?.name || "SSE Connect", "Sent you a message", "messages").catch((e) => console.warn("[connect] push failed", e.message));
     });
 
     on("profile:get", async ({ peer }) => (await users.findOne({ _id: await known(peer) }))?.banner || null);

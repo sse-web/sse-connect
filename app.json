@@ -24,7 +24,8 @@
     },
     "icon": "./assets/icon.png",
     "plugins": [
-      "@config-plugins/react-native-webrtc"
+      "@config-plugins/react-native-webrtc",
+      "expo-notifications"
     ]
   }
 }

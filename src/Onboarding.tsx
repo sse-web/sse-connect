@@ -6,7 +6,8 @@ import type { useBackend } from './useBackend';
 const POLICY = [
   'We receive your name, photo and account ID from SSE Accounts.',
   'We store these with your description, banner, settings, messages, photos and call history on our database server.',
-  'Other signed-in users can see your name, photo, description and banner, and can message you.',
+  'Signed-in users can find you by name and see your photo and description. Only friends can message or call you, see your banner and see your stories.',
+  'Calls can be screen recorded. The other person is shown a notice, and recordings stay on the phone that made them.',
   'Messages are not end-to-end encrypted. A copy of your chats is kept on this phone until you sign out.',
 ];
 
